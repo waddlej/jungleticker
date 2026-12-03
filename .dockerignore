@@ -1,0 +1,16 @@
+.git
+.gitignore
+.venv
+.uv-cache
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.env
+.env.*
+.vscode
+.idea
+k8s
+*.log
+src/jungleticker/project_log.md
