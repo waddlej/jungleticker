@@ -45,6 +45,7 @@ htmlcov/
 # Logs & local data
 *.log
 logs/
+data/
 *.sqlite3
 *.db
 

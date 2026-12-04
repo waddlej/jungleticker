@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: news-ingester
+  labels:
+    app: news-ingester
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: news-ingester
+  template:
+    metadata:
+      labels:
+        app: news-ingester
+    spec:
+      containers:
+        - name: news-ingester
+          image: news-ingester:latest
+          ports:
+            - name: http
+              containerPort: 8001
+          env:
+            - name: SENTIMENT_URL
+              value: http://market-sentiment/predict-sentiment
+            - name: POLL_INTERVAL_SECONDS
+              value: "60"
+            - name: MAX_ITEMS_PER_FEED
+              value: "10"
+            - name: FETCH_LOG_ENABLED
+              value: "true"
+            - name: FETCH_LOG_PATH
+              value: "/tmp/news-ingester-fetch.jsonl"
+            - name: HISTORICAL_DATE
+              value: ""
+            - name: REPLAY_LOG_PATH
+              value: ""
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5

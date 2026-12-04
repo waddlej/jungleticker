@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-indices
+  labels:
+    app: market-indices
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: market-indices
+  template:
+    metadata:
+      labels:
+        app: market-indices
+    spec:
+      containers:
+        - name: market-indices
+          image: market-indices:latest
+          ports:
+            - name: http
+              containerPort: 8002
+          env:
+            - name: POLL_INTERVAL_SECONDS
+              value: "60"
+            - name: INDEX_SYMBOLS
+              value: "^GSPC,^DJI,^IXIC,^RUT,^VIX"
+            - name: FETCH_LOG_ENABLED
+              value: "true"
+            - name: FETCH_LOG_PATH
+              value: "/tmp/market-indices-fetch.jsonl"
+            - name: HISTORICAL_DATE
+              value: ""
+            - name: REPLAY_LOG_PATH
+              value: ""
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5

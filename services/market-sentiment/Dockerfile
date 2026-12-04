@@ -8,11 +8,10 @@ ENV UV_LINK_MODE=copy \
 WORKDIR /app
 
 # Install third-party dependencies only, using a persistent BuildKit uv cache.
-# This layer is cached until pyproject.toml or uv.lock changes.
+# This layer is cached until pyproject.toml changes.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    uv sync --frozen --no-install-project --no-dev
+    uv sync --no-install-project --no-dev
 
 FROM python:3.12-slim-trixie
 WORKDIR /app
@@ -25,4 +24,4 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH="/app/src"
 
 EXPOSE 8000
-CMD ["uvicorn", "jungleticker.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "market_sentiment.main:app", "--host", "0.0.0.0", "--port", "8000"]

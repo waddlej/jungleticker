@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-sentiment
+spec:
+  template:
+    spec:
+      # Match your GKE GPU node pool accelerator (e.g., nvidia-tesla-t4, nvidia-l4).
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-tesla-t4
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: market-sentiment
+          imagePullPolicy: Always
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: market-sentiment
+spec:
+  type: LoadBalancer
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: news-ingester
+spec:
+  template:
+    spec:
+      containers:
+        - name: news-ingester
+          imagePullPolicy: Always
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-indices
+spec:
+  template:
+    spec:
+      containers:
+        - name: market-indices
+          imagePullPolicy: Always
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-signal
+spec:
+  template:
+    spec:
+      containers:
+        - name: market-signal
+          imagePullPolicy: Always

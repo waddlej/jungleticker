@@ -1,5 +1,3 @@
-.git
-.gitignore
 .venv
 .uv-cache
 __pycache__
@@ -9,8 +7,4 @@ __pycache__
 .ruff_cache
 .env
 .env.*
-.vscode
-.idea
-k8s
 *.log
-src/jungleticker/project_log.md

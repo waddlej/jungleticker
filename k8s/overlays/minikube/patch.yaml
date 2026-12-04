@@ -1,17 +1,71 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: jungleticker
+  name: market-sentiment
 spec:
   template:
     spec:
       containers:
-        - name: jungleticker
+        - name: market-sentiment
           imagePullPolicy: Never
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: jungleticker
+  name: market-sentiment
+spec:
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: news-ingester
+spec:
+  template:
+    spec:
+      containers:
+        - name: news-ingester
+          imagePullPolicy: Never
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: news-ingester
+spec:
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-indices
+spec:
+  template:
+    spec:
+      containers:
+        - name: market-indices
+          imagePullPolicy: Never
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: market-indices
+spec:
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-signal
+spec:
+  template:
+    spec:
+      containers:
+        - name: market-signal
+          imagePullPolicy: Never
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: market-signal
 spec:
   type: NodePort

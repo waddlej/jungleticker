@@ -5,8 +5,17 @@ resources:
   - ../../base
 
 images:
-  - name: jungleticker
-    newName: jungleticker
+  - name: market-sentiment
+    newName: market-sentiment
+    newTag: local
+  - name: news-ingester
+    newName: news-ingester
+    newTag: local
+  - name: market-indices
+    newName: market-indices
+    newTag: local
+  - name: market-signal
+    newName: market-signal
     newTag: local
 
 patches:

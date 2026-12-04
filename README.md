@@ -2,14 +2,14 @@
 
 ## TODO
 
-- Find source for market news to connect to sentiment model.
+- [x] Find source for market news to connect to sentiment model.
 - Sounds
   - Download sounds
   - Create file store to serve sounds
   - Find endpoint library to play sounds
 - Triggers
   - Define triggers for short term sounds like individual stock or sector changes.
-  - Define sentiment range for looping background
+  - [x] Define sentiment range for looping background (`market-signal`)
 - Access Controls
 - Statistics
   - Define statistics to collect
@@ -17,41 +17,183 @@
 
 ## Design
 
-Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sentiment-regression) model to get market sentiment.
+Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sentiment-regression) together with live/historical market index movements to generate an aggregate market signal (`-1.0` to `+1.0`) that selects a looping background jungle soundscape.
+
+### Services
+
+| Service | Directory | Port | Compute | Purpose |
+| :--- | :--- | :---: | :---: | :--- |
+| **`market-sentiment`** | `services/market-sentiment/` | `8000` | GPU | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`). |
+| **`news-ingester`** | `services/news-ingester/` | `8001` | CPU | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
+| **`market-indices`** | `services/market-indices/` | `8002` | CPU | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
+| **`market-signal`** | `services/market-signal/` | `8003` | CPU | Combines `market-sentiment` and `market-indices` with EMA smoothing and hysteresis into a single market signal and background soundscape profile (`GET /signal`, `GET /profiles`, `POST /poll`, `GET /healthz`). |
+
+### Background Soundscape Profiles
+
+| Smoothed Signal | Profile ID | Mood |
+| :--- | :--- | :--- |
+| `0.50` to `1.00` | `sunny_canopy` | Strong bullish — lively morning jungle chorus |
+| `0.15` to `0.50` | `calm_forest` | Mild bullish — peaceful rainforest and soft birdsong |
+| `-0.15` to `0.15` | `ambient_jungle` | Neutral — steady crickets and rustling leaves |
+| `-0.50` to `-0.15` | `gathering_storm` | Mild bearish — rising wind and distant thunder |
+| `-1.00` to `-0.50` | `monsoon_storm` | Strong bearish — heavy downpour and rolling thunder |
 
 ## Dependencies
 
-This project uses Python 3.12. [Astral uv](https://github.com/astral-sh/uv) is being used to manage python dependencies.
+This project uses Python 3.12. [Astral uv](https://github.com/astral-sh/uv) manages Python dependencies for each microservice.
 
 ## Deployment
 
-Using kustomization.yaml and patch.yaml to have local setup separate from future Google Cloud deployment. See [Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/)
+Using `kustomization.yaml` and `patch.yaml` to keep the local Minikube setup separate from future Google Cloud (GKE) deployment. See [Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-### minikube
+### Local Minikube (fish shell)
 
-fish shell
+Run from the `jungleticker/` root directory:
 
-```
+```fish
 # 1. Start Minikube with GPU support (if not already running)
 minikube start --driver=docker --container-runtime=docker --gpus=all
 
-# 2. Point fish at Minikube's Docker daemon and build the image
+# 2. Point fish at Minikube's Docker daemon and build all service images
 minikube docker-env --shell fish | source
-docker build -t jungleticker:local .
+docker compose build
 
-# 3. Deploy the Minikube overlay
+# 3. Deploy all services via Kustomize
 kubectl apply -k k8s/overlays/minikube
 
 # 4. Watch startup (first boot downloads the FinBERT model)
-kubectl rollout status deployment/jungleticker
+kubectl rollout status deployment/market-sentiment
+kubectl rollout status deployment/news-ingester
+kubectl rollout status deployment/market-indices
+kubectl rollout status deployment/market-signal
+```
 
-# 5. Get the service URL and test
-kubectl port-forward svc/jungleticker 8000:80
+#### Rebuilding after code changes
 
-# 6. In second terminal
-curl http://localhost:8000/healthz
+```fish
+minikube docker-env --shell fish | source
+docker compose build
+kubectl rollout restart deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal
+```
+
+### Docker Compose (without Minikube)
+
+To build and run all 4 services directly on your host Docker daemon (with fetch logs persisted in `./data/fetch-logs/`):
+
+```fish
+docker compose up --build
+```
+
+### Google Cloud (GKE)
+
+1. Build and push all images to Google Artifact Registry:
+
+   ```fish
+   docker compose build
+   for svc in market-sentiment news-ingester market-indices market-signal
+       docker tag $svc:local REGION-docker.pkg.dev/PROJECT_ID/jungleticker/$svc:latest
+       docker push REGION-docker.pkg.dev/PROJECT_ID/jungleticker/$svc:latest
+   end
+   ```
+
+2. Update `REGION` and `PROJECT_ID` in `k8s/overlays/gke/kustomization.yaml` (and the GPU accelerator in `k8s/overlays/gke/patch.yaml` if needed).
+
+3. Deploy to your GKE cluster:
+
+   ```fish
+   kubectl apply -k k8s/overlays/gke
+   kubectl rollout status deployment/market-sentiment
+   kubectl rollout status deployment/news-ingester
+   kubectl rollout status deployment/market-indices
+   kubectl rollout status deployment/market-signal
+   ```
+
+## Usage
+
+### Port-forwarding (Minikube only)
+
+If running in Minikube, port-forward the service(s) you want to query (when using Docker Compose, these ports are already bound on `localhost`):
+
+```fish
+kubectl port-forward svc/market-sentiment 8000:80 &
+kubectl port-forward svc/news-ingester 8001:80 &
+kubectl port-forward svc/market-indices 8002:80 &
+kubectl port-forward svc/market-signal 8003:80 &
+```
+
+### Checking Live Outputs
+
+```fish
+# Aggregate market signal & active background jungle soundscape
+curl http://localhost:8003/signal
+curl http://localhost:8003/profiles
+
+# Latest market indices & percentage changes
+curl http://localhost:8002/indices
+curl http://localhost:8002/indices/%5EGSPC
+
+# Last scored headline & direct sentiment inference
+curl http://localhost:8000/last-sentiment
 curl -X POST http://localhost:8000/predict-sentiment \
   -H "Content-Type: application/json" \
   -d '{"text": "Revenue beat expectations by 12%."}'
 
+# Manually trigger an RSS poll
+curl -X POST http://localhost:8001/poll
 ```
+
+Watch live logs in Minikube:
+
+```fish
+kubectl logs -f deployment/market-sentiment
+kubectl logs -f deployment/news-ingester
+kubectl logs -f deployment/market-indices
+kubectl logs -f deployment/market-signal
+```
+
+### Historical Day Mode
+
+Both external-data services (`news-ingester` and `market-indices`) support fetching data for a specific past date (`YYYY-MM-DD`):
+
+- **On demand via API:**
+
+  ```fish
+  curl -X POST "http://localhost:8002/poll?date=2025-04-04"
+  curl -X POST "http://localhost:8001/poll?date=2025-04-04"
+  curl -X POST http://localhost:8003/poll
+  curl http://localhost:8003/signal
+  ```
+
+- **At startup via Docker Compose (`fish`):**
+
+  ```fish
+  set -x HISTORICAL_DATE 2025-04-04
+  docker compose up
+  ```
+
+### Fetch Logging & Offline Replay
+
+Every live or historical fetch in `market-indices` and `news-ingester` is automatically appended as JSONL to `FETCH_LOG_PATH` (`/data/*-fetch.jsonl` in Docker Compose, `/tmp/*-fetch.jsonl` in K8s).
+
+- **Inspect recorded fetch logs:**
+
+  ```fish
+  curl "http://localhost:8002/fetch-log?limit=5"
+  curl "http://localhost:8001/fetch-log?limit=5"
+  ```
+
+- **Trigger on-demand replay (no external internet requests):**
+
+  ```fish
+  curl -X POST "http://localhost:8002/replay?date=2025-04-04&delay_seconds=1"
+  curl -X POST "http://localhost:8001/replay?date=2025-04-04&delay_seconds=1"
+  ```
+
+- **Run Docker Compose in continuous offline replay mode (`fish`):**
+
+  ```fish
+  set -e HISTORICAL_DATE
+  set -x INDICES_REPLAY_LOG_PATH /data/market-indices-fetch.jsonl
+  set -x NEWS_REPLAY_LOG_PATH /data/news-ingester-fetch.jsonl
+  docker compose up
+  ```

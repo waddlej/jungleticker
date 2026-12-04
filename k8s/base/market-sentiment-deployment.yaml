@@ -1,22 +1,22 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: jungleticker
+  name: market-sentiment
   labels:
-    app: jungleticker
+    app: market-sentiment
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: jungleticker
+      app: market-sentiment
   template:
     metadata:
       labels:
-        app: jungleticker
+        app: market-sentiment
     spec:
       containers:
-        - name: jungleticker
-          image: jungleticker:latest
+        - name: market-sentiment
+          image: market-sentiment:latest
           ports:
             - name: http
               containerPort: 8000

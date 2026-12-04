@@ -1,0 +1,63 @@
+services:
+  market-sentiment:
+    image: market-sentiment:local
+    build:
+      context: ./services/market-sentiment
+    ports:
+      - "8000:8000"
+    environment:
+      HF_HOME: /tmp/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  news-ingester:
+    image: news-ingester:local
+    build:
+      context: ./services/news-ingester
+    ports:
+      - "8001:8001"
+    environment:
+      SENTIMENT_URL: http://market-sentiment:8000/predict-sentiment
+      POLL_INTERVAL_SECONDS: "60"
+      MAX_ITEMS_PER_FEED: "10"
+      FETCH_LOG_PATH: /data/news-ingester-fetch.jsonl
+      HISTORICAL_DATE: "${HISTORICAL_DATE:-}"
+      REPLAY_LOG_PATH: "${NEWS_REPLAY_LOG_PATH:-}"
+    volumes:
+      - ./data/fetch-logs:/data
+    depends_on:
+      - market-sentiment
+
+  market-indices:
+    image: market-indices:local
+    build:
+      context: ./services/market-indices
+    ports:
+      - "8002:8002"
+    environment:
+      POLL_INTERVAL_SECONDS: "60"
+      INDEX_SYMBOLS: "^GSPC,^DJI,^IXIC,^RUT,^VIX"
+      FETCH_LOG_PATH: /data/market-indices-fetch.jsonl
+      HISTORICAL_DATE: "${HISTORICAL_DATE:-}"
+      REPLAY_LOG_PATH: "${INDICES_REPLAY_LOG_PATH:-}"
+    volumes:
+      - ./data/fetch-logs:/data
+
+  market-signal:
+    image: market-signal:local
+    build:
+      context: ./services/market-signal
+    ports:
+      - "8003:8003"
+    environment:
+      SENTIMENT_URL: http://market-sentiment:8000/last-sentiment
+      INDICES_URL: http://market-indices:8002/indices
+      POLL_INTERVAL_SECONDS: "15"
+    depends_on:
+      - market-sentiment
+      - market-indices
