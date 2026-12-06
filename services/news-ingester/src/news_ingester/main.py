@@ -2,15 +2,20 @@ import asyncio
 import logging
 from collections import deque
 from contextlib import asynccontextmanager
-from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 
+from news_ingester.archive import (
+    init_db,
+    list_archived_dates,
+    load_day_batch,
+    load_day_items,
+    save_items,
+)
 from news_ingester.config import settings
-from news_ingester.fetch_log import append_record, load_records
 from news_ingester.fetcher import (
     NewsItem,
     build_historical_feed_url,
@@ -35,7 +40,7 @@ class IngesterState:
         self.last_poll_at: str | None = None
         self.mode: str = (
             "replay"
-            if settings.replay_log_path
+            if settings.replay_mode
             else ("historical" if settings.historical_date else "live")
         )
         self.active_historical_date: str | None = settings.historical_date
@@ -71,43 +76,74 @@ async def poll_once(
     client: httpx.AsyncClient,
     historical_date: str | None = None,
     bypass_dedup: bool = False,
-) -> int:
+    refresh: bool = False,
+) -> dict[str, Any]:
     effective_date = (
         historical_date if historical_date is not None else settings.historical_date
     )
-    if effective_date:
-        target_day = parse_iso_date(effective_date)
-        feed_urls = [
-            build_historical_feed_url(settings.historical_news_query, target_day)
-        ]
-    else:
-        feed_urls = settings.rss_feeds
 
     async with state.poll_lock:
-        feed_results = await asyncio.gather(
-            *(fetch_feed(client, url, settings.max_items_per_feed) for url in feed_urls)
-        )
-
+        from_cache = False
         new_items: list[NewsItem] = []
-        for items in feed_results:
-            for item in items:
-                if bypass_dedup or item.id not in state.seen_ids:
-                    new_items.append(item)
+
+        if effective_date:
+            target_day = parse_iso_date(effective_date)
+            if settings.database_url and not refresh:
+                cached = await asyncio.to_thread(
+                    load_day_items, settings.database_url, effective_date
+                )
+                if cached:
+                    from_cache = True
+                    new_items = [
+                        item
+                        for item in cached
+                        if bypass_dedup or item.id not in state.seen_ids
+                    ]
+                    logger.info(
+                        "Loaded %d cached headlines for %s from PostgreSQL (skipping RSS)",
+                        len(cached),
+                        effective_date,
+                    )
+
+            if not from_cache:
+                feed_url = build_historical_feed_url(
+                    settings.historical_news_query, target_day
+                )
+                fetched = await fetch_feed(
+                    client, feed_url, settings.max_items_per_feed
+                )
+                if fetched and settings.database_url:
+                    await asyncio.to_thread(
+                        save_items, settings.database_url, effective_date, fetched
+                    )
+                new_items = [
+                    item
+                    for item in fetched
+                    if bypass_dedup or item.id not in state.seen_ids
+                ]
+        else:
+            feed_results = await asyncio.gather(
+                *(
+                    fetch_feed(client, url, settings.max_items_per_feed)
+                    for url in settings.rss_feeds
+                )
+            )
+            for items in feed_results:
+                for item in items:
+                    if bypass_dedup or item.id not in state.seen_ids:
+                        new_items.append(item)
+
+            if new_items and settings.fetch_log_enabled and settings.database_url:
+                await asyncio.to_thread(
+                    save_items,
+                    settings.database_url,
+                    datetime.now(UTC).date().isoformat(),
+                    new_items,
+                )
 
         now_iso = datetime.now(UTC).isoformat()
         state.mode = "historical" if effective_date else "live"
         state.active_historical_date = effective_date
-
-        if new_items and settings.fetch_log_enabled:
-            append_record(
-                settings.fetch_log_path,
-                {
-                    "recorded_at": now_iso,
-                    "mode": state.mode,
-                    "historical_date": effective_date,
-                    "items": [asdict(item) for item in new_items],
-                },
-            )
 
         sent = 0
         for item in new_items:
@@ -118,7 +154,7 @@ async def poll_once(
                 logger.info("Sent | %s | %s", item.source, item.title)
 
         state.last_poll_at = now_iso
-        return sent
+        return {"items_sent": sent, "from_cache": from_cache}
 
 
 async def _send_recorded_batch(
@@ -154,15 +190,22 @@ async def _send_recorded_batch(
 
 async def replay_records(
     client: httpx.AsyncClient,
-    log_path: str,
     historical_date: str | None = None,
     delay_seconds: float = 0.5,
-    item_delay_seconds: float = 2.0,
+    item_delay_seconds: float = 5.0,
     limit: int | None = None,
 ) -> dict[str, Any]:
-    records = load_records(log_path, historical_date=historical_date, limit=limit)
+    if not settings.database_url:
+        return {"replayed_batches": 0, "items_sent": 0, "source": "none"}
+
+    records = await asyncio.to_thread(
+        load_day_batch,
+        settings.database_url,
+        historical_date,
+        limit,
+    )
     if not records:
-        return {"replayed_batches": 0, "items_sent": 0, "log_path": log_path}
+        return {"replayed_batches": 0, "items_sent": 0, "source": "postgresql"}
 
     total_sent = 0
     for idx, record in enumerate(records):
@@ -176,20 +219,58 @@ async def replay_records(
     return {
         "replayed_batches": len(records),
         "items_sent": total_sent,
-        "log_path": log_path,
+        "source": "postgresql",
     }
 
 
 async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> None:
-    if settings.replay_log_path:
+    if settings.replay_mode:
+        auto_fetched = False
         while not stop_event.is_set():
-            records = load_records(
-                settings.replay_log_path, historical_date=settings.historical_date
+            records = (
+                await asyncio.to_thread(
+                    load_day_batch,
+                    settings.database_url,
+                    settings.historical_date,
+                )
+                if settings.database_url
+                else []
             )
+            if not records and settings.historical_date and not auto_fetched:
+                auto_fetched = True
+                logger.info(
+                    "Date %s not found in PostgreSQL; downloading once for replay...",
+                    settings.historical_date,
+                )
+                try:
+                    target_day = parse_iso_date(settings.historical_date)
+                    feed_url = build_historical_feed_url(
+                        settings.historical_news_query, target_day
+                    )
+                    fetched = await fetch_feed(
+                        client, feed_url, settings.max_items_per_feed
+                    )
+                    if fetched and settings.database_url:
+                        await asyncio.to_thread(
+                            save_items,
+                            settings.database_url,
+                            settings.historical_date,
+                            fetched,
+                        )
+                        records = await asyncio.to_thread(
+                            load_day_batch,
+                            settings.database_url,
+                            settings.historical_date,
+                        )
+                except Exception:
+                    logger.exception(
+                        "Failed to auto-download %s for replay",
+                        settings.historical_date,
+                    )
             if not records:
                 logger.warning(
-                    "Replay log %s has no matching records; waiting...",
-                    settings.replay_log_path,
+                    "No replay records found in PostgreSQL for date=%s; waiting...",
+                    settings.historical_date,
                 )
                 try:
                     await asyncio.wait_for(
@@ -234,6 +315,8 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.database_url:
+        await asyncio.to_thread(init_db, settings.database_url)
     client = httpx.AsyncClient(timeout=settings.http_timeout_seconds)
     app.state.http_client = client
     stop_event = asyncio.Event()
@@ -261,10 +344,8 @@ def health() -> dict[str, Any]:
         "historical_date": state.active_historical_date,
         "sentiment_url": settings.sentiment_url,
         "feeds_configured": len(settings.rss_feeds),
-        "fetch_log_path": settings.fetch_log_path
-        if settings.fetch_log_enabled
-        else None,
-        "replay_log_path": settings.replay_log_path,
+        "database_configured": bool(settings.database_url),
+        "replay_mode": settings.replay_mode,
         "replayed_batches": state.replayed_batches,
         "sent_count": state.sent_count,
         "last_poll_at": state.last_poll_at,
@@ -277,6 +358,10 @@ async def trigger_poll(
         default=None,
         description="Optional historical date (YYYY-MM-DD). Omit for live/default mode.",
     ),
+    refresh: bool = Query(
+        default=False,
+        description="Force re-download from RSS even if date is in PostgreSQL.",
+    ),
 ) -> dict[str, Any]:
     if date:
         try:
@@ -285,30 +370,43 @@ async def trigger_poll(
             raise HTTPException(
                 status_code=400, detail=f"Invalid date {date!r}; expected YYYY-MM-DD"
             ) from exc
-    sent = await poll_once(
+    result = await poll_once(
         app.state.http_client,
         historical_date=date,
         bypass_dedup=bool(date),
+        refresh=refresh,
     )
     return {
         "mode": state.mode,
         "historical_date": state.active_historical_date,
-        "items_sent": sent,
+        "from_cache": result["from_cache"],
+        "items_sent": result["items_sent"],
     }
 
 
+@app.get("/archive/dates")
+async def get_archived_dates() -> dict[str, Any]:
+    if not settings.database_url:
+        return {"database_configured": False, "dates": []}
+    dates = await asyncio.to_thread(list_archived_dates, settings.database_url)
+    return {"database_configured": True, "dates": dates}
+
+
 @app.get("/fetch-log")
-def get_fetch_log(
+async def get_fetch_log(
     limit: int = Query(default=20, ge=1, le=500),
-    date: str | None = Query(
-        default=None, description="Filter by historical_date (YYYY-MM-DD)."
-    ),
-    path: str | None = Query(default=None, description="Optional log file path."),
+    date: str | None = Query(default=None, description="Filter by date (YYYY-MM-DD)."),
 ) -> dict[str, Any]:
-    log_path = path or settings.fetch_log_path
-    records = load_records(log_path, historical_date=date, limit=limit)
+    if not settings.database_url:
+        return {"source": "none", "count": 0, "records": []}
+    records = await asyncio.to_thread(
+        load_day_batch,
+        settings.database_url,
+        date,
+        limit,
+    )
     return {
-        "log_path": log_path,
+        "source": "postgresql",
         "count": len(records),
         "records": records,
     }
@@ -316,23 +414,18 @@ def get_fetch_log(
 
 @app.post("/replay")
 async def trigger_replay(
-    path: str | None = Query(default=None, description="JSONL log file to replay."),
-    date: str | None = Query(
-        default=None, description="Optional historical_date filter (YYYY-MM-DD)."
-    ),
+    date: str | None = Query(default=None, description="Date to replay (YYYY-MM-DD)."),
     delay_seconds: float = Query(default=0.5, ge=0.0, le=60.0),
     item_delay_seconds: float = Query(
-        default=2.0,
+        default=5.0,
         ge=0.0,
         le=60.0,
         description="Seconds to pause between each headline within a batch.",
     ),
     limit: int | None = Query(default=None, ge=1, le=500),
 ) -> dict[str, Any]:
-    log_path = path or settings.replay_log_path or settings.fetch_log_path
     return await replay_records(
         client=app.state.http_client,
-        log_path=log_path,
         historical_date=date,
         delay_seconds=delay_seconds,
         item_delay_seconds=item_delay_seconds,

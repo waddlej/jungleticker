@@ -27,12 +27,14 @@ spec:
               value: "^GSPC,^DJI,^IXIC,^RUT,^VIX"
             - name: FETCH_LOG_ENABLED
               value: "true"
-            - name: FETCH_LOG_PATH
-              value: "/tmp/market-indices-fetch.jsonl"
+            - name: DATABASE_URL
+              value: "postgresql://jungleticker:jungleticker@postgres:5432/jungleticker"
+            - name: HISTORICAL_INTERVAL
+              value: "5m"
             - name: HISTORICAL_DATE
               value: ""
-            - name: REPLAY_LOG_PATH
-              value: ""
+            - name: REPLAY_MODE
+              value: "false"
           resources:
             requests:
               cpu: "50m"

@@ -44,10 +44,9 @@ def _build_sentiment_figure(
             go.Scatter(
                 x=xs,
                 y=smoothed,
-                mode="lines+markers",
+                mode="lines",
                 name="Smoothed Signal",
                 line={"color": "#34d399", "width": 2.5},
-                marker={"size": 5},
                 hovertemplate="Smoothed: %{y:+.4f}<br>%{x}<extra></extra>",
             )
         )

@@ -24,6 +24,7 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 
 | Service                | Directory                    |  Port  | Compute | Purpose                                                                                                                                                                                                                                                  |
 | :--------------------- | :--------------------------- | :----: | :-----: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`postgres`**         | *(pre-built image)*          | `5432` |   CPU   | PostgreSQL 17 archive storing live and historical intraday `5m` index bars and headlines so each day is downloaded once and replayed offline (Cloud SQL on GKE).                                                                                         |
 | **`market-sentiment`** | `services/market-sentiment/` | `8000` |   GPU   | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`).                                                                                                                                                    |
 | **`news-ingester`**    | `services/news-ingester/`    | `8001` |   CPU   | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                     |
 | **`market-indices`**   | `services/market-indices/`   | `8002` |   CPU   | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
@@ -152,14 +153,16 @@ docker compose up --build
 
 ### Port-forwarding (Minikube only)
 
-If running in Minikube, port-forward the service(s) you want to query (when using Docker Compose, these ports are already bound on `localhost`):
+If running in Minikube, use the helper script (automatically stops and recreates any existing forwards on those ports):
 
 ```fish
-kubectl port-forward svc/market-sentiment 8000:80 &
-kubectl port-forward svc/news-ingester 8001:80 &
-kubectl port-forward svc/market-indices 8002:80 &
-kubectl port-forward svc/market-signal 8003:80 &
-kubectl port-forward svc/sound-player 8004:80 &
+# Forward all 5 HTTP services (8000-8004)
+./scripts/port-forward.fish
+
+# Include PostgreSQL (5432), forward a single service, or stop all
+./scripts/port-forward.fish --all
+./scripts/port-forward.fish sound-player
+./scripts/port-forward.fish --stop
 ```
 
 ### Checking Live Outputs
@@ -183,7 +186,7 @@ curl -X POST http://localhost:8000/predict-sentiment \
 curl -X POST http://localhost:8001/poll
 
 # Open the Plotly Dash + Web Audio dashboard
-# http://localhost:8004
+http://localhost:8004
 
 # Send a test trigger sound event to sound-player
 curl -X POST http://localhost:8004/triggers \
@@ -220,29 +223,36 @@ Both external-data services (`news-ingester` and `market-indices`) support fetch
   docker compose up
   ```
 
-### Fetch Logging & Offline Replay
+### Fetch Logging, PostgreSQL Archive & Offline Replay
 
-Every live or historical fetch in `market-indices` and `news-ingester` is automatically appended as JSONL to `FETCH_LOG_PATH` (`/data/*-fetch.jsonl` in Docker Compose, `/tmp/*-fetch.jsonl` in K8s).
+- **PostgreSQL (`postgres:5432`)** stores both live fetches and downloaded historical days (`historical_index_bars` with `5m` intraday bars for dates within the last ~58 days, and `historical_news_items`). Re-polling a cached date loads directly from PostgreSQL without hitting Yahoo Finance or Google News again (pass `?refresh=true` to force a re-download). On Google Cloud (GKE), point `DATABASE_URL` to **Cloud SQL for PostgreSQL**.
 
-- **Inspect recorded fetch logs:**
+- **Download & archive a recent historical day (with `5m` intraday bars):**
 
   ```fish
-  curl "http://localhost:8002/fetch-log?limit=5"
-  curl "http://localhost:8001/fetch-log?limit=5"
+  curl -X POST "http://localhost:8002/poll?date=2026-11-20"
+  curl -X POST "http://localhost:8001/poll?date=2026-11-20"
+
+  # List all archived dates stored in PostgreSQL
+  curl http://localhost:8002/archive/dates
+  curl http://localhost:8001/archive/dates
   ```
 
-- **Trigger on-demand replay (no external internet requests):**
+- **Replay archived intraday ticks & headlines step-by-step (no external internet calls):**
 
   ```fish
-  curl -X POST "http://localhost:8002/replay?date=2025-04-04&delay_seconds=1"
-  curl -X POST "http://localhost:8001/replay?date=2025-04-04&delay_seconds=1"
+  curl -X POST "http://localhost:8002/replay?date=2026-11-20&delay_seconds=5"
+  curl -X POST "http://localhost:8001/replay?date=2026-11-20&item_delay_seconds=5"
   ```
 
-- **Run Docker Compose in continuous offline replay mode (`fish`):**
+- **Run in continuous offline replay mode (`fish`):**
 
   ```fish
-  set -e HISTORICAL_DATE
-  set -x INDICES_REPLAY_LOG_PATH /data/market-indices-fetch.jsonl
-  set -x NEWS_REPLAY_LOG_PATH /data/news-ingester-fetch.jsonl
+  # Minikube
+  kubectl set env deployment/market-indices deployment/news-ingester HISTORICAL_DATE=2026-11-20 REPLAY_MODE=true REPLAY_INTERVAL_SECONDS=5
+
+  # Docker Compose
+  set -x HISTORICAL_DATE 2026-11-20
+  set -x REPLAY_MODE true
   docker compose up
   ```

@@ -1,4 +1,15 @@
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: jungleticker
+      POSTGRES_USER: jungleticker
+      POSTGRES_PASSWORD: jungleticker
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
   market-sentiment:
     image: market-sentiment:local
     build:
@@ -25,12 +36,11 @@ services:
       SENTIMENT_URL: http://market-sentiment:8000/predict-sentiment
       POLL_INTERVAL_SECONDS: "60"
       MAX_ITEMS_PER_FEED: "10"
-      FETCH_LOG_PATH: /data/news-ingester-fetch.jsonl
+      DATABASE_URL: postgresql://jungleticker:jungleticker@postgres:5432/jungleticker
       HISTORICAL_DATE: "${HISTORICAL_DATE:-}"
-      REPLAY_LOG_PATH: "${NEWS_REPLAY_LOG_PATH:-}"
-    volumes:
-      - ./data/fetch-logs:/data
+      REPLAY_MODE: "${REPLAY_MODE:-false}"
     depends_on:
+      - postgres
       - market-sentiment
 
   market-indices:
@@ -42,11 +52,11 @@ services:
     environment:
       POLL_INTERVAL_SECONDS: "60"
       INDEX_SYMBOLS: "^GSPC,^DJI,^IXIC,^RUT,^VIX"
-      FETCH_LOG_PATH: /data/market-indices-fetch.jsonl
+      DATABASE_URL: postgresql://jungleticker:jungleticker@postgres:5432/jungleticker
       HISTORICAL_DATE: "${HISTORICAL_DATE:-}"
-      REPLAY_LOG_PATH: "${INDICES_REPLAY_LOG_PATH:-}"
-    volumes:
-      - ./data/fetch-logs:/data
+      REPLAY_MODE: "${REPLAY_MODE:-false}"
+    depends_on:
+      - postgres
 
   market-signal:
     image: market-signal:local
@@ -76,3 +86,6 @@ services:
       - ./services/sound-player/assets/sounds:/app/assets/sounds
     depends_on:
       - market-signal
+
+volumes:
+  postgres-data:

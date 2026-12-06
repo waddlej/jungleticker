@@ -58,16 +58,19 @@ class Settings:
             "HISTORICAL_NEWS_QUERY", DEFAULT_HISTORICAL_QUERY
         )
     )
-    fetch_log_path: str = field(
-        default_factory=lambda: os.getenv(
-            "FETCH_LOG_PATH", "/tmp/news-ingester-fetch.jsonl"
+    database_url: str | None = field(
+        default_factory=lambda: _clean_optional(
+            os.getenv(
+                "DATABASE_URL",
+                "postgresql://jungleticker:jungleticker@postgres:5432/jungleticker",
+            )
         )
     )
     fetch_log_enabled: bool = field(
         default_factory=lambda: _parse_bool(os.getenv("FETCH_LOG_ENABLED"), True)
     )
-    replay_log_path: str | None = field(
-        default_factory=lambda: _clean_optional(os.getenv("REPLAY_LOG_PATH"))
+    replay_mode: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("REPLAY_MODE"), False)
     )
     replay_interval_seconds: float = field(
         default_factory=lambda: float(os.getenv("REPLAY_INTERVAL_SECONDS", "5.0"))

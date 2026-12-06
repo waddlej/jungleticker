@@ -18,6 +18,8 @@ DEFAULT_NAMES = {
     "^VIX": "CBOE Volatility Index",
 }
 
+INTRADAY_MAX_AGE_DAYS = 58
+
 
 @dataclass(frozen=True)
 class IndexQuote:
@@ -60,6 +62,103 @@ def _extract_historical_prices(
     if prev_close == 0:
         return None
     return price, prev_close, matched_day.isoformat()
+
+
+def _extract_intraday_bars(
+    result: dict,
+    symbol: str,
+    target_day: date,
+    interval: str,
+) -> list[IndexQuote]:
+    meta = result.get("meta") or {}
+    prev_close = meta.get("chartPreviousClose") or meta.get("previousClose")
+    if prev_close in (None, 0):
+        return []
+
+    prev_close_f = float(prev_close)
+    name = (
+        meta.get("shortName")
+        or meta.get("longName")
+        or DEFAULT_NAMES.get(symbol, symbol)
+    )
+    currency = meta.get("currency") or "USD"
+
+    timestamps = result.get("timestamp") or []
+    quotes = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+    closes = quotes.get("close") or []
+
+    bars: list[IndexQuote] = []
+    for ts, close_val in zip(timestamps, closes, strict=False):
+        if close_val is None:
+            continue
+        bar_dt = datetime.fromtimestamp(int(ts), tz=UTC)
+        if bar_dt.date() != target_day:
+            continue
+        price_f = float(close_val)
+        change = price_f - prev_close_f
+        pct_change = (change / prev_close_f) * 100.0
+        bars.append(
+            IndexQuote(
+                symbol=symbol,
+                name=name,
+                price=round(price_f, 4),
+                previous_close=round(prev_close_f, 4),
+                change=round(change, 4),
+                percent_change=round(pct_change, 4),
+                currency=currency,
+                market_state=f"HISTORICAL_{interval.upper()}",
+                updated_at=bar_dt.isoformat(),
+                historical_date=target_day.isoformat(),
+            )
+        )
+    return bars
+
+
+async def fetch_historical_bars(
+    client: httpx.AsyncClient,
+    symbol: str,
+    historical_date: str,
+    interval: str = "5m",
+) -> tuple[list[IndexQuote], str]:
+    """Fetch intraday bars (e.g. 5m) for recent historical dates, falling back to 1d."""
+    target_day = parse_iso_date(historical_date)
+    age_days = (datetime.now(UTC).date() - target_day).days
+
+    if interval != "1d" and 0 <= age_days <= INTRADAY_MAX_AGE_DAYS:
+        url = YAHOO_CHART_URL.format(symbol=quote(symbol, safe=""))
+        start_dt = datetime(
+            target_day.year, target_day.month, target_day.day, tzinfo=UTC
+        )
+        end_dt = start_dt + timedelta(days=1)
+        try:
+            response = await client.get(
+                url,
+                params={
+                    "interval": interval,
+                    "period1": int(start_dt.timestamp()),
+                    "period2": int(end_dt.timestamp()),
+                },
+                headers={"User-Agent": USER_AGENT},
+                follow_redirects=True,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            results = (payload.get("chart") or {}).get("result") or []
+            if results:
+                bars = _extract_intraday_bars(results[0], symbol, target_day, interval)
+                if bars:
+                    return bars, interval
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning(
+                "Intraday (%s) fetch failed for %s on %s, falling back to 1d: %s",
+                interval,
+                symbol,
+                historical_date,
+                exc,
+            )
+
+    daily = await fetch_index(client, symbol, historical_date=historical_date)
+    return ([daily], "1d") if daily is not None else ([], "1d")
 
 
 async def fetch_index(

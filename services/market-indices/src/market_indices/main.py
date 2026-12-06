@@ -8,9 +8,19 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 
+from market_indices.archive import (
+    init_db,
+    list_archived_dates,
+    load_day_batches,
+    save_bars,
+)
 from market_indices.config import settings
-from market_indices.fetch_log import append_record, load_records
-from market_indices.fetcher import IndexQuote, fetch_index, parse_iso_date
+from market_indices.fetcher import (
+    IndexQuote,
+    fetch_historical_bars,
+    fetch_index,
+    parse_iso_date,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -25,7 +35,7 @@ class IndicesState:
         self.last_poll_at: str | None = None
         self.mode: str = (
             "replay"
-            if settings.replay_log_path
+            if settings.replay_mode
             else ("historical" if settings.historical_date else "live")
         )
         self.active_historical_date: str | None = settings.historical_date
@@ -57,68 +67,158 @@ def _apply_quote_dicts(quote_dicts: list[dict[str, Any]]) -> list[dict[str, Any]
     return applied
 
 
+async def _fetch_or_load_historical(
+    client: httpx.AsyncClient,
+    historical_date: str,
+    interval: str,
+    refresh: bool = False,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Return (batches, from_cache) for a historical date."""
+    if settings.database_url and not refresh:
+        cached = await asyncio.to_thread(
+            load_day_batches, settings.database_url, historical_date
+        )
+        if cached:
+            logger.info(
+                "Loaded %d cached ticks for %s from PostgreSQL (skipping Yahoo Finance)",
+                len(cached),
+                historical_date,
+            )
+            return cached, True
+
+    results = await asyncio.gather(
+        *(
+            fetch_historical_bars(client, sym, historical_date, interval=interval)
+            for sym in settings.index_symbols
+        )
+    )
+
+    all_bars: list[IndexQuote] = []
+    effective_interval = interval
+    for bars, used_interval in results:
+        all_bars.extend(bars)
+        effective_interval = used_interval
+
+    if all_bars and settings.database_url:
+        await asyncio.to_thread(
+            save_bars,
+            settings.database_url,
+            historical_date,
+            all_bars,
+            effective_interval,
+        )
+        batches = await asyncio.to_thread(
+            load_day_batches, settings.database_url, historical_date
+        )
+        if batches:
+            return batches, False
+
+    by_ts: dict[str, list[dict[str, Any]]] = {}
+    for bar in sorted(all_bars, key=lambda b: (b.updated_at, b.symbol)):
+        by_ts.setdefault(bar.updated_at, []).append(asdict(bar))
+    return (
+        [
+            {
+                "recorded_at": ts,
+                "mode": "historical",
+                "historical_date": historical_date,
+                "quotes": quotes,
+            }
+            for ts, quotes in by_ts.items()
+        ],
+        False,
+    )
+
+
 async def poll_once(
     client: httpx.AsyncClient,
     historical_date: str | None = None,
-) -> list[dict[str, Any]]:
+    interval: str | None = None,
+    refresh: bool = False,
+) -> dict[str, Any]:
     effective_date = (
         historical_date if historical_date is not None else settings.historical_date
     )
     if effective_date:
         parse_iso_date(effective_date)
+        effective_interval = interval or settings.historical_interval
+
+        async with state.poll_lock:
+            batches, from_cache = await _fetch_or_load_historical(
+                client,
+                effective_date,
+                interval=effective_interval,
+                refresh=refresh,
+            )
+            latest_quotes: list[dict[str, Any]] = []
+            if batches:
+                latest_quotes = _apply_quote_dicts(batches[-1]["quotes"])
+
+            state.mode = "historical"
+            state.active_historical_date = effective_date
+            return {
+                "from_cache": from_cache,
+                "ticks_available": len(batches),
+                "indices": latest_quotes,
+            }
 
     async with state.poll_lock:
         results = await asyncio.gather(
-            *(
-                fetch_index(client, sym, historical_date=effective_date)
-                for sym in settings.index_symbols
-            )
+            *(fetch_index(client, sym) for sym in settings.index_symbols)
         )
 
+        valid_quotes: list[IndexQuote] = []
         updated: list[dict[str, Any]] = []
         for quote in results:
             if quote is not None:
                 state.quotes[quote.symbol] = quote
+                valid_quotes.append(quote)
                 updated.append(asdict(quote))
                 logger.info(
-                    "%s (%s): %.2f (%+.2f%%)%s",
+                    "%s (%s): %.2f (%+.2f%%)",
                     quote.symbol,
                     quote.name,
                     quote.price,
                     quote.percent_change,
-                    f" [historical {quote.historical_date}]"
-                    if quote.historical_date
-                    else "",
                 )
 
-        now_iso = datetime.now(UTC).isoformat()
-        state.last_poll_at = now_iso
-        state.mode = "historical" if effective_date else "live"
-        state.active_historical_date = effective_date
+        now = datetime.now(UTC)
+        state.last_poll_at = now.isoformat()
+        state.mode = "live"
+        state.active_historical_date = None
 
-        if updated and settings.fetch_log_enabled:
-            append_record(
-                settings.fetch_log_path,
-                {
-                    "recorded_at": now_iso,
-                    "mode": state.mode,
-                    "historical_date": effective_date,
-                    "quotes": updated,
-                },
+        if valid_quotes and settings.fetch_log_enabled and settings.database_url:
+            await asyncio.to_thread(
+                save_bars,
+                settings.database_url,
+                now.date().isoformat(),
+                valid_quotes,
+                "live",
             )
 
-        return updated
+        return {
+            "from_cache": False,
+            "ticks_available": 1 if updated else 0,
+            "indices": updated,
+        }
 
 
 async def replay_records(
-    log_path: str,
     historical_date: str | None = None,
-    delay_seconds: float = 0.0,
+    delay_seconds: float = 5.0,
     limit: int | None = None,
 ) -> dict[str, Any]:
-    records = load_records(log_path, historical_date=historical_date, limit=limit)
+    if not settings.database_url:
+        return {"replayed_batches": 0, "quotes_applied": 0, "source": "none"}
+
+    records = await asyncio.to_thread(
+        load_day_batches,
+        settings.database_url,
+        historical_date,
+        limit,
+    )
     if not records:
-        return {"replayed_batches": 0, "quotes_applied": 0, "log_path": log_path}
+        return {"replayed_batches": 0, "quotes_applied": 0, "source": "postgresql"}
 
     total_quotes = 0
     for idx, record in enumerate(records):
@@ -129,7 +229,7 @@ async def replay_records(
             state.active_historical_date = record.get("historical_date")
             state.replayed_batches += 1
             logger.info(
-                "Replayed batch %d/%d (%d quotes, recorded_at=%s)",
+                "Replayed tick %d/%d (%d quotes, ts=%s) from postgresql",
                 idx + 1,
                 len(records),
                 len(applied),
@@ -141,20 +241,44 @@ async def replay_records(
     return {
         "replayed_batches": len(records),
         "quotes_applied": total_quotes,
-        "log_path": log_path,
+        "source": "postgresql",
     }
 
 
 async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> None:
-    if settings.replay_log_path:
+    if settings.replay_mode:
+        auto_fetched = False
         while not stop_event.is_set():
-            records = load_records(
-                settings.replay_log_path, historical_date=settings.historical_date
+            records = (
+                await asyncio.to_thread(
+                    load_day_batches,
+                    settings.database_url,
+                    settings.historical_date,
+                )
+                if settings.database_url
+                else []
             )
+            if not records and settings.historical_date and not auto_fetched:
+                auto_fetched = True
+                logger.info(
+                    "Date %s not found in PostgreSQL; downloading once for replay...",
+                    settings.historical_date,
+                )
+                try:
+                    records, _ = await _fetch_or_load_historical(
+                        client,
+                        settings.historical_date,
+                        interval=settings.historical_interval,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed to auto-download %s for replay",
+                        settings.historical_date,
+                    )
             if not records:
                 logger.warning(
-                    "Replay log %s has no matching records; waiting...",
-                    settings.replay_log_path,
+                    "No replay records found in PostgreSQL for date=%s; waiting...",
+                    settings.historical_date,
                 )
                 try:
                     await asyncio.wait_for(
@@ -164,7 +288,7 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
                     continue
                 continue
 
-            for record in records:
+            for idx, record in enumerate(records):
                 if stop_event.is_set():
                     break
                 async with state.poll_lock:
@@ -173,7 +297,9 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
                     state.active_historical_date = record.get("historical_date")
                     state.replayed_batches += 1
                     logger.info(
-                        "Replay applied %d quotes (recorded_at=%s)",
+                        "Replay tick %d/%d applied %d quotes (ts=%s)",
+                        idx + 1,
+                        len(records),
                         len(applied),
                         record.get("recorded_at"),
                     )
@@ -203,6 +329,8 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.database_url:
+        await asyncio.to_thread(init_db, settings.database_url)
     client = httpx.AsyncClient(timeout=settings.http_timeout_seconds)
     app.state.http_client = client
     stop_event = asyncio.Event()
@@ -230,10 +358,8 @@ def health() -> dict[str, Any]:
         "historical_date": state.active_historical_date,
         "indices_configured": len(settings.index_symbols),
         "indices_loaded": len(state.quotes),
-        "fetch_log_path": settings.fetch_log_path
-        if settings.fetch_log_enabled
-        else None,
-        "replay_log_path": settings.replay_log_path,
+        "database_configured": bool(settings.database_url),
+        "replay_mode": settings.replay_mode,
         "replayed_batches": state.replayed_batches,
         "last_poll_at": state.last_poll_at,
     }
@@ -270,6 +396,14 @@ async def trigger_poll(
         default=None,
         description="Optional historical date (YYYY-MM-DD). Omit for live/default mode.",
     ),
+    interval: str | None = Query(
+        default=None,
+        description="Intraday bar interval for recent dates (e.g. 5m, 15m, 1d).",
+    ),
+    refresh: bool = Query(
+        default=False,
+        description="Force re-download from Yahoo Finance even if date is in PostgreSQL.",
+    ),
 ) -> dict[str, Any]:
     if date:
         try:
@@ -278,27 +412,45 @@ async def trigger_poll(
             raise HTTPException(
                 status_code=400, detail=f"Invalid date {date!r}; expected YYYY-MM-DD"
             ) from exc
-    updated = await poll_once(app.state.http_client, historical_date=date)
+    result = await poll_once(
+        app.state.http_client,
+        historical_date=date,
+        interval=interval,
+        refresh=refresh,
+    )
     return {
         "mode": state.mode,
         "historical_date": state.active_historical_date,
-        "updated_count": len(updated),
-        "indices": updated,
+        "from_cache": result["from_cache"],
+        "ticks_available": result["ticks_available"],
+        "updated_count": len(result["indices"]),
+        "indices": result["indices"],
     }
 
 
+@app.get("/archive/dates")
+async def get_archived_dates() -> dict[str, Any]:
+    if not settings.database_url:
+        return {"database_configured": False, "dates": []}
+    dates = await asyncio.to_thread(list_archived_dates, settings.database_url)
+    return {"database_configured": True, "dates": dates}
+
+
 @app.get("/fetch-log")
-def get_fetch_log(
+async def get_fetch_log(
     limit: int = Query(default=20, ge=1, le=500),
-    date: str | None = Query(
-        default=None, description="Filter by historical_date (YYYY-MM-DD)."
-    ),
-    path: str | None = Query(default=None, description="Optional log file path."),
+    date: str | None = Query(default=None, description="Filter by date (YYYY-MM-DD)."),
 ) -> dict[str, Any]:
-    log_path = path or settings.fetch_log_path
-    records = load_records(log_path, historical_date=date, limit=limit)
+    if not settings.database_url:
+        return {"source": "none", "count": 0, "records": []}
+    records = await asyncio.to_thread(
+        load_day_batches,
+        settings.database_url,
+        date,
+        limit,
+    )
     return {
-        "log_path": log_path,
+        "source": "postgresql",
         "count": len(records),
         "records": records,
     }
@@ -306,16 +458,11 @@ def get_fetch_log(
 
 @app.post("/replay")
 async def trigger_replay(
-    path: str | None = Query(default=None, description="JSONL log file to replay."),
-    date: str | None = Query(
-        default=None, description="Optional historical_date filter (YYYY-MM-DD)."
-    ),
-    delay_seconds: float = Query(default=0.5, ge=0.0, le=60.0),
+    date: str | None = Query(default=None, description="Date to replay (YYYY-MM-DD)."),
+    delay_seconds: float = Query(default=5.0, ge=0.0, le=60.0),
     limit: int | None = Query(default=None, ge=1, le=500),
 ) -> dict[str, Any]:
-    log_path = path or settings.replay_log_path or settings.fetch_log_path
     return await replay_records(
-        log_path=log_path,
         historical_date=date,
         delay_seconds=delay_seconds,
         limit=limit,
