@@ -2,18 +2,19 @@
 
 ## TODO
 
-- [x] Find source for market news to connect to sentiment model.
+- [x] Find source for market news to connect to sentiment model (`news-ingester`).
 - Sounds
-  - Download sounds
-  - Create file store to serve sounds
-  - Find endpoint library to play sounds
+  - [x] Download background loop sounds (`services/sound-player/assets/sounds/loops/`)
+  - [ ] Download one-shot trigger sounds (`services/sound-player/assets/sounds/triggers/`)
+  - [x] Create file store to serve sounds (`sound-player` `/sounds`)
+  - [x] Find endpoint library to play sounds (`sound-player`: FastAPI + Plotly Dash + Web Audio API)
 - Triggers
-  - Define triggers for short term sounds like individual stock or sector changes.
+  - [ ] Define triggers for short term sounds like individual stock or sector changes (trigger microservice)
   - [x] Define sentiment range for looping background (`market-signal`)
-- Access Controls
+- [ ] Access Controls
 - Statistics
-  - Define statistics to collect
-  - Create endpoint to display statistics
+  - [ ] Define statistics to collect
+  - [ ] Create endpoint to display statistics (sentiment history & trigger log are live in `sound-player`)
 
 ## Design
 
