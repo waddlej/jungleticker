@@ -135,6 +135,27 @@ body {
   color: #94a3b8;
 }
 
+.mode-pill {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+.mode-pill.live {
+  background: #064e3b;
+  color: #6ee7b7;
+}
+
+.mode-pill.replay {
+  background: #78350f;
+  color: #fde68a;
+}
+
 .blend-bars {
   display: flex;
   flex-direction: column;

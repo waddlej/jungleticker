@@ -24,7 +24,7 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 
 | Service                | Directory                    |  Port  | Compute | Purpose                                                                                                                                                                                                                                                  |
 | :--------------------- | :--------------------------- | :----: | :-----: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`postgres`**         | *(pre-built image)*          | `5432` |   CPU   | PostgreSQL 17 archive storing live and historical intraday `5m` index bars and headlines so each day is downloaded once and replayed offline (Cloud SQL on GKE).                                                                                         |
+| **`postgres`**         | *(pre-built image)*          | `5432` |   CPU   | PostgreSQL 18 archive storing live and historical intraday `5m` index bars and headlines so each day is downloaded once and replayed offline (Cloud SQL default version on GKE).                                                                         |
 | **`market-sentiment`** | `services/market-sentiment/` | `8000` |   GPU   | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`).                                                                                                                                                    |
 | **`news-ingester`**    | `services/news-ingester/`    | `8001` |   CPU   | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                     |
 | **`market-indices`**   | `services/market-indices/`   | `8002` |   CPU   | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
@@ -204,57 +204,37 @@ kubectl logs -f deployment/market-indices
 kubectl logs -f deployment/market-signal
 ```
 
-### Historical Day Mode
+### Switching Modes (Live vs. Replay)
 
-Both external-data services (`news-ingester` and `market-indices`) support fetching data for a specific past date (`YYYY-MM-DD`):
+Use `scripts/set-mode.fish` to switch `market-indices` and `news-ingester` between **`live`** and **`replay`** at runtime (no pod restarts, port-forwards stay up):
 
-- **On demand via API:**
+```fish
+# Replay a past trading day step-by-step (optional interval in seconds, default 5)
+# Automatically downloads & caches the day in PostgreSQL on first use
+./scripts/set-mode.fish replay 2026-11-23 5   # Sunny Canopy rally day
+./scripts/set-mode.fish replay 2026-11-20 5   # Monsoon Storm selloff day
 
-  ```fish
-  curl -X POST "http://localhost:8002/poll?date=2025-04-04"
-  curl -X POST "http://localhost:8001/poll?date=2025-04-04"
-  curl -X POST http://localhost:8003/poll
-  curl http://localhost:8003/signal
-  ```
+# Switch back to live data feeds
+./scripts/set-mode.fish live
 
-- **At startup via Docker Compose (`fish`):**
+# Check the active mode on both services
+./scripts/set-mode.fish status
+```
 
-  ```fish
-  set -x HISTORICAL_DATE 2025-04-04
-  docker compose up
-  ```
+### PostgreSQL Archive & Manual Replay API
 
-### Fetch Logging, PostgreSQL Archive & Offline Replay
+**PostgreSQL (`postgres:5432`)** stores both live fetches and downloaded past days (`historical_index_bars` with `5m` intraday bars for dates within the last ~58 days, and `historical_news_items`). Cached dates are never re-downloaded unless you pass `?refresh=true`. On Google Cloud (GKE), point `DATABASE_URL` to **Cloud SQL for PostgreSQL**.
 
-- **PostgreSQL (`postgres:5432`)** stores both live fetches and downloaded historical days (`historical_index_bars` with `5m` intraday bars for dates within the last ~58 days, and `historical_news_items`). Re-polling a cached date loads directly from PostgreSQL without hitting Yahoo Finance or Google News again (pass `?refresh=true` to force a re-download). On Google Cloud (GKE), point `DATABASE_URL` to **Cloud SQL for PostgreSQL**.
+```fish
+# Pre-download & archive a specific date (optional — replay also auto-downloads on miss)
+curl -X POST "http://localhost:8002/poll?date=2026-11-20"
+curl -X POST "http://localhost:8001/poll?date=2026-11-20"
 
-- **Download & archive a recent historical day (with `5m` intraday bars):**
+# List all archived dates stored in PostgreSQL
+curl http://localhost:8002/archive/dates
+curl http://localhost:8001/archive/dates
 
-  ```fish
-  curl -X POST "http://localhost:8002/poll?date=2026-11-20"
-  curl -X POST "http://localhost:8001/poll?date=2026-11-20"
-
-  # List all archived dates stored in PostgreSQL
-  curl http://localhost:8002/archive/dates
-  curl http://localhost:8001/archive/dates
-  ```
-
-- **Replay archived intraday ticks & headlines step-by-step (no external internet calls):**
-
-  ```fish
-  curl -X POST "http://localhost:8002/replay?date=2026-11-20&delay_seconds=5"
-  curl -X POST "http://localhost:8001/replay?date=2026-11-20&item_delay_seconds=5"
-  ```
-
-- **Switch modes at runtime without restarting pods (`fish`):**
-
-  ```fish
-  # Replay a historical day step-by-step (auto-downloads into PostgreSQL if not cached yet)
-  ./scripts/set-mode.fish replay 2026-11-23 5
-
-  # Switch straight back to live feeds (no pod restarts, port-forwards stay up)
-  ./scripts/set-mode.fish live
-
-  # Check current mode
-  ./scripts/set-mode.fish status
-  ```
+# Trigger a one-shot replay directly via API
+curl -X POST "http://localhost:8002/replay?date=2026-11-20&delay_seconds=5"
+curl -X POST "http://localhost:8001/replay?date=2026-11-20&item_delay_seconds=5"
+```

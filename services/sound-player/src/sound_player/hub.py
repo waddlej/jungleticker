@@ -56,6 +56,8 @@ class EventHub:
             "smoothed_signal": smoothed,
             "sound_profile": payload.get("sound_profile"),
             "components": payload.get("components") or {},
+            "data_mode": payload.get("data_mode"),
+            "data_date": payload.get("data_date"),
             "blend_weights": blend,
         }
 

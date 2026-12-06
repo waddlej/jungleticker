@@ -29,6 +29,8 @@ class SignalState:
         self.smoothed_signal: float | None = None
         self.sound_profile: SoundProfile | None = None
         self.components: dict[str, Any] = {}
+        self.data_mode: str | None = None
+        self.data_date: str | None = None
         self.updated_at: str | None = None
         self.poll_lock = asyncio.Lock()
 
@@ -52,6 +54,8 @@ def _snapshot() -> dict[str, Any]:
         "smoothed_signal": state.smoothed_signal,
         "sound_profile": asdict(state.sound_profile) if state.sound_profile else None,
         "components": state.components,
+        "data_mode": state.data_mode,
+        "data_date": state.data_date,
         "updated_at": state.updated_at,
     }
 
@@ -67,7 +71,13 @@ async def poll_once(client: httpx.AsyncClient) -> dict[str, Any]:
             sentiment_payload, indices_payload, settings
         )
         state.components = components
-        state.updated_at = datetime.now(UTC).isoformat()
+        now = datetime.now(UTC)
+        state.updated_at = now.isoformat()
+        if indices_payload:
+            state.data_mode = indices_payload.get("mode") or "live"
+            state.data_date = (
+                indices_payload.get("historical_date") or now.date().isoformat()
+            )
 
         if raw_signal is not None:
             state.raw_signal = raw_signal

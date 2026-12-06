@@ -225,6 +225,11 @@ def create_dash_app(hub: EventHub) -> Dash:
                                 id="signal-readout",
                                 className="card-sub mono",
                             ),
+                            html.Div(
+                                id="data-mode-badge",
+                                className="mode-pill mono",
+                                children="Waiting for data...",
+                            ),
                         ],
                     ),
                     html.Div(
@@ -277,6 +282,8 @@ def create_dash_app(hub: EventHub) -> Dash:
         Output("trigger-log-body", "children"),
         Output("active-profile", "children"),
         Output("signal-readout", "children"),
+        Output("data-mode-badge", "children"),
+        Output("data-mode-badge", "className"),
         Output("blend-bars", "children"),
         Input("refresh-interval", "n_intervals"),
     )
@@ -294,11 +301,26 @@ def create_dash_app(hub: EventHub) -> Dash:
         else:
             readout = "Waiting for market-signal..."
 
+        data_mode = current.get("data_mode")
+        data_date = current.get("data_date")
+        if data_mode:
+            mode_label = f"{str(data_mode).upper()} • {data_date or 'today'}"
+            mode_class = (
+                "mode-pill mono replay"
+                if data_mode == "replay"
+                else "mode-pill mono live"
+            )
+        else:
+            mode_label = "Waiting for data..."
+            mode_class = "mode-pill mono"
+
         return (
             _build_sentiment_figure(snap["signal_history"], snap["trigger_history"]),
             _build_trigger_rows(snap["trigger_history"]),
             profile_label,
             readout,
+            mode_label,
+            mode_class,
             _build_blend_bars(snap["blend_weights"]),
         )
 
