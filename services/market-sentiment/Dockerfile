@@ -8,10 +8,17 @@ ENV UV_LINK_MODE=copy \
 WORKDIR /app
 
 # Install third-party dependencies only, using a persistent BuildKit uv cache.
-# This layer is cached until pyproject.toml changes.
+# Strip build-only headers, static libs, tests, and triton (only needed for torch.compile).
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    uv sync --no-install-project --no-dev
+    uv sync --no-install-project --no-dev \
+    && rm -rf /app/.venv/lib/python3.12/site-packages/triton* \
+              /app/.venv/lib/python3.12/site-packages/torch/include \
+              /app/.venv/lib/python3.12/site-packages/torch/test \
+              /app/.venv/lib/python3.12/site-packages/torch/testing \
+              /app/.venv/lib/python3.12/site-packages/nvidia/*/include \
+    && find /app/.venv -name "*.a" -delete \
+    && find /app/.venv -type d -name "__pycache__" -exec rm -rf {} +
 
 FROM python:3.12-slim-trixie
 WORKDIR /app

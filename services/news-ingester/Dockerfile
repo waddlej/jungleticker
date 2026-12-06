@@ -10,7 +10,8 @@ WORKDIR /app
 # Install dependencies only, cached by BuildKit until pyproject.toml changes.
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    uv sync --no-install-project --no-dev
+    uv sync --no-install-project --no-dev \
+    && find /app/.venv -type d -name "__pycache__" -exec rm -rf {} +
 
 FROM python:3.12-slim-trixie
 WORKDIR /app

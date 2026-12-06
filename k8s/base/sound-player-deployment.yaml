@@ -29,11 +29,11 @@ spec:
               value: /app/assets/sounds
           resources:
             requests:
-              cpu: "100m"
-              memory: "256Mi"
+              cpu: "50m"
+              memory: "128Mi"
             limits:
-              cpu: "500m"
-              memory: "512Mi"
+              cpu: "300m"
+              memory: "384Mi"
           readinessProbe:
             httpGet:
               path: /healthz

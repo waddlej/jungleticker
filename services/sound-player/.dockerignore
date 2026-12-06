@@ -8,3 +8,5 @@ __pycache__
 .env
 .env.*
 *.log
+*.Metadata
+assets/sounds/**/README.txt

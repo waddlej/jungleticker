@@ -27,12 +27,12 @@ spec:
               value: /tmp/huggingface
           resources:
             requests:
-              cpu: "500m"
-              memory: "2Gi"
+              cpu: "250m"
+              memory: "1536Mi"
               nvidia.com/gpu: "1"
             limits:
               cpu: "2"
-              memory: "4Gi"
+              memory: "3Gi"
               nvidia.com/gpu: "1"
           startupProbe:
             httpGet:
