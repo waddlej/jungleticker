@@ -11,25 +11,11 @@ PROFILE_ANCHORS: list[tuple[str, float]] = [
 
 PROFILE_BANDS: list[dict[str, object]] = [
     {
-        "id": "monsoon_storm",
-        "label": "Monsoon Storm",
-        "min": -1.0,
-        "max": -0.50,
-        "color": "rgba(220, 38, 38, 0.14)",
-    },
-    {
-        "id": "gathering_storm",
-        "label": "Gathering Storm",
-        "min": -0.50,
-        "max": -0.15,
-        "color": "rgba(234, 88, 12, 0.12)",
-    },
-    {
-        "id": "ambient_jungle",
-        "label": "Ambient Jungle",
-        "min": -0.15,
-        "max": 0.15,
-        "color": "rgba(148, 163, 184, 0.10)",
+        "id": "sunny_canopy",
+        "label": "Sunny Canopy",
+        "min": 0.50,
+        "max": 1.0,
+        "color": "rgba(16, 185, 129, 0.16)",
     },
     {
         "id": "calm_forest",
@@ -39,11 +25,25 @@ PROFILE_BANDS: list[dict[str, object]] = [
         "color": "rgba(34, 197, 94, 0.12)",
     },
     {
-        "id": "sunny_canopy",
-        "label": "Sunny Canopy",
-        "min": 0.50,
-        "max": 1.0,
-        "color": "rgba(16, 185, 129, 0.16)",
+        "id": "ambient_jungle",
+        "label": "Ambient Jungle",
+        "min": -0.15,
+        "max": 0.15,
+        "color": "rgba(148, 163, 184, 0.10)",
+    },
+    {
+        "id": "gathering_storm",
+        "label": "Gathering Storm",
+        "min": -0.50,
+        "max": -0.15,
+        "color": "rgba(234, 88, 12, 0.12)",
+    },
+    {
+        "id": "monsoon_storm",
+        "label": "Monsoon Storm",
+        "min": -1.0,
+        "max": -0.50,
+        "color": "rgba(220, 38, 38, 0.14)",
     },
 ]
 

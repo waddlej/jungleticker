@@ -3,10 +3,11 @@ import logging
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from news_ingester.archive import (
     init_db,
@@ -30,6 +31,12 @@ logging.basicConfig(
 logger = logging.getLogger("news_ingester")
 
 
+class ModePayload(BaseModel):
+    mode: Literal["live", "replay"]
+    historical_date: str | None = None
+    replay_interval_seconds: float | None = Field(default=None, ge=0.1, le=300.0)
+
+
 class IngesterState:
     def __init__(self, max_seen: int) -> None:
         self.seen_ids: set[str] = set()
@@ -39,11 +46,12 @@ class IngesterState:
         self.replayed_batches: int = 0
         self.last_poll_at: str | None = None
         self.mode: str = (
-            "replay"
-            if settings.replay_mode
-            else ("historical" if settings.historical_date else "live")
+            "replay" if (settings.replay_mode or settings.historical_date) else "live"
         )
         self.active_historical_date: str | None = settings.historical_date
+        self.replay_interval_seconds: float = settings.replay_interval_seconds
+        self.mode_version: int = 0
+        self.wake_event: asyncio.Event | None = None
         self.poll_lock = asyncio.Lock()
 
     def mark_seen(self, item_id: str) -> None:
@@ -57,6 +65,30 @@ class IngesterState:
 
 
 state = IngesterState(max_seen=settings.max_seen)
+
+
+async def _wait_interruptible(
+    stop_event: asyncio.Event,
+    wake_event: asyncio.Event,
+    timeout: float,
+) -> bool:
+    """Wait up to timeout seconds; return True if interrupted by stop or mode change."""
+    if stop_event.is_set() or wake_event.is_set():
+        return True
+    stop_task = asyncio.create_task(stop_event.wait())
+    wake_task = asyncio.create_task(wake_event.wait())
+    done, pending = await asyncio.wait(
+        {stop_task, wake_task},
+        timeout=timeout,
+        return_when=asyncio.FIRST_COMPLETED,
+    )
+    for task in pending:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    return bool(done)
 
 
 async def send_to_sentiment(client: httpx.AsyncClient, item: NewsItem) -> bool:
@@ -78,19 +110,15 @@ async def poll_once(
     bypass_dedup: bool = False,
     refresh: bool = False,
 ) -> dict[str, Any]:
-    effective_date = (
-        historical_date if historical_date is not None else settings.historical_date
-    )
-
     async with state.poll_lock:
         from_cache = False
         new_items: list[NewsItem] = []
 
-        if effective_date:
-            target_day = parse_iso_date(effective_date)
+        if historical_date:
+            target_day = parse_iso_date(historical_date)
             if settings.database_url and not refresh:
                 cached = await asyncio.to_thread(
-                    load_day_items, settings.database_url, effective_date
+                    load_day_items, settings.database_url, historical_date
                 )
                 if cached:
                     from_cache = True
@@ -102,7 +130,7 @@ async def poll_once(
                     logger.info(
                         "Loaded %d cached headlines for %s from PostgreSQL (skipping RSS)",
                         len(cached),
-                        effective_date,
+                        historical_date,
                     )
 
             if not from_cache:
@@ -114,7 +142,7 @@ async def poll_once(
                 )
                 if fetched and settings.database_url:
                     await asyncio.to_thread(
-                        save_items, settings.database_url, effective_date, fetched
+                        save_items, settings.database_url, historical_date, fetched
                     )
                 new_items = [
                     item
@@ -142,8 +170,6 @@ async def poll_once(
                 )
 
         now_iso = datetime.now(UTC).isoformat()
-        state.mode = "historical" if effective_date else "live"
-        state.active_historical_date = effective_date
 
         sent = 0
         for item in new_items:
@@ -161,10 +187,17 @@ async def _send_recorded_batch(
     client: httpx.AsyncClient,
     record: dict[str, Any],
     item_delay_seconds: float = 0.0,
+    stop_event: asyncio.Event | None = None,
+    wake_event: asyncio.Event | None = None,
+    mode_version: int | None = None,
 ) -> int:
     sent = 0
     items = record.get("items") or []
     for idx, raw in enumerate(items):
+        if stop_event and stop_event.is_set():
+            break
+        if mode_version is not None and state.mode_version != mode_version:
+            break
         item = NewsItem(
             id=raw.get("id", ""),
             source=raw.get("source", "replay"),
@@ -180,10 +213,14 @@ async def _send_recorded_batch(
             state.last_poll_at = datetime.now(UTC).isoformat()
             logger.info("Replay sent | %s | %s", item.source, item.title)
         if item_delay_seconds > 0 and idx < len(items) - 1:
-            await asyncio.sleep(item_delay_seconds)
+            if stop_event and wake_event:
+                if await _wait_interruptible(
+                    stop_event, wake_event, item_delay_seconds
+                ):
+                    break
+            else:
+                await asyncio.sleep(item_delay_seconds)
     state.last_poll_at = datetime.now(UTC).isoformat()
-    state.mode = "replay"
-    state.active_historical_date = record.get("historical_date")
     state.replayed_batches += 1
     return sent
 
@@ -223,27 +260,37 @@ async def replay_records(
     }
 
 
-async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> None:
-    if settings.replay_mode:
-        auto_fetched = False
-        while not stop_event.is_set():
+async def _poll_loop(
+    client: httpx.AsyncClient,
+    stop_event: asyncio.Event,
+    wake_event: asyncio.Event,
+) -> None:
+    auto_fetched_dates: set[str] = set()
+
+    while not stop_event.is_set():
+        wake_event.clear()
+        version = state.mode_version
+        mode = state.mode
+        target_date = state.active_historical_date
+
+        if mode == "replay":
             records = (
                 await asyncio.to_thread(
                     load_day_batch,
                     settings.database_url,
-                    settings.historical_date,
+                    target_date,
                 )
                 if settings.database_url
                 else []
             )
-            if not records and settings.historical_date and not auto_fetched:
-                auto_fetched = True
+            if not records and target_date and target_date not in auto_fetched_dates:
+                auto_fetched_dates.add(target_date)
                 logger.info(
                     "Date %s not found in PostgreSQL; downloading once for replay...",
-                    settings.historical_date,
+                    target_date,
                 )
                 try:
-                    target_day = parse_iso_date(settings.historical_date)
+                    target_day = parse_iso_date(target_date)
                     feed_url = build_historical_feed_url(
                         settings.historical_news_query, target_day
                     )
@@ -254,63 +301,62 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
                         await asyncio.to_thread(
                             save_items,
                             settings.database_url,
-                            settings.historical_date,
+                            target_date,
                             fetched,
                         )
                         records = await asyncio.to_thread(
                             load_day_batch,
                             settings.database_url,
-                            settings.historical_date,
+                            target_date,
                         )
                 except Exception:
                     logger.exception(
-                        "Failed to auto-download %s for replay",
-                        settings.historical_date,
+                        "Failed to auto-download %s for replay", target_date
                     )
+
             if not records:
                 logger.warning(
                     "No replay records found in PostgreSQL for date=%s; waiting...",
-                    settings.historical_date,
+                    target_date,
                 )
-                try:
-                    await asyncio.wait_for(
-                        stop_event.wait(), timeout=settings.replay_interval_seconds
-                    )
-                except TimeoutError:
-                    continue
+                await _wait_interruptible(
+                    stop_event, wake_event, state.replay_interval_seconds
+                )
                 continue
 
             for record in records:
-                if stop_event.is_set():
+                if stop_event.is_set() or state.mode_version != version:
                     break
                 async with state.poll_lock:
                     await _send_recorded_batch(
                         client,
                         record,
-                        item_delay_seconds=settings.replay_interval_seconds,
+                        item_delay_seconds=state.replay_interval_seconds,
+                        stop_event=stop_event,
+                        wake_event=wake_event,
+                        mode_version=version,
                     )
-                try:
-                    await asyncio.wait_for(
-                        stop_event.wait(), timeout=settings.replay_interval_seconds
-                    )
-                except TimeoutError:
-                    continue
+                if await _wait_interruptible(
+                    stop_event, wake_event, state.replay_interval_seconds
+                ):
+                    break
 
-            if not settings.replay_loop:
-                break
-        return
+            if (
+                not settings.replay_loop
+                and not stop_event.is_set()
+                and state.mode_version == version
+            ):
+                await _wait_interruptible(stop_event, wake_event, 3600.0)
+            continue
 
-    while not stop_event.is_set():
         try:
             await poll_once(client)
         except Exception:
             logger.exception("Unexpected error during RSS poll cycle")
-        try:
-            await asyncio.wait_for(
-                stop_event.wait(), timeout=settings.poll_interval_seconds
-            )
-        except TimeoutError:
-            continue
+
+        await _wait_interruptible(
+            stop_event, wake_event, settings.poll_interval_seconds
+        )
 
 
 @asynccontextmanager
@@ -320,11 +366,14 @@ async def lifespan(app: FastAPI):
     client = httpx.AsyncClient(timeout=settings.http_timeout_seconds)
     app.state.http_client = client
     stop_event = asyncio.Event()
-    task = asyncio.create_task(_poll_loop(client, stop_event))
+    wake_event = asyncio.Event()
+    state.wake_event = wake_event
+    task = asyncio.create_task(_poll_loop(client, stop_event, wake_event))
     try:
         yield
     finally:
         stop_event.set()
+        wake_event.set()
         task.cancel()
         try:
             await task
@@ -342,14 +391,53 @@ def health() -> dict[str, Any]:
         "status": "ok",
         "mode": state.mode,
         "historical_date": state.active_historical_date,
+        "replay_interval_seconds": state.replay_interval_seconds,
         "sentiment_url": settings.sentiment_url,
         "feeds_configured": len(settings.rss_feeds),
         "database_configured": bool(settings.database_url),
-        "replay_mode": settings.replay_mode,
         "replayed_batches": state.replayed_batches,
         "sent_count": state.sent_count,
         "last_poll_at": state.last_poll_at,
     }
+
+
+@app.get("/mode")
+def get_mode() -> dict[str, Any]:
+    return {
+        "mode": state.mode,
+        "historical_date": state.active_historical_date,
+        "replay_interval_seconds": state.replay_interval_seconds,
+    }
+
+
+@app.post("/mode")
+def set_mode(payload: ModePayload) -> dict[str, Any]:
+    if payload.historical_date:
+        try:
+            parse_iso_date(payload.historical_date)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid historical_date {payload.historical_date!r}; expected YYYY-MM-DD",
+            ) from exc
+
+    state.mode = payload.mode
+    state.active_historical_date = (
+        None if payload.mode == "live" else payload.historical_date
+    )
+    if payload.replay_interval_seconds is not None:
+        state.replay_interval_seconds = payload.replay_interval_seconds
+    state.mode_version += 1
+    if state.wake_event is not None:
+        state.wake_event.set()
+
+    logger.info(
+        "Mode switched -> mode=%s historical_date=%s replay_interval=%.1fs",
+        state.mode,
+        state.active_historical_date,
+        state.replay_interval_seconds,
+    )
+    return get_mode()
 
 
 @app.post("/poll")
@@ -378,7 +466,7 @@ async def trigger_poll(
     )
     return {
         "mode": state.mode,
-        "historical_date": state.active_historical_date,
+        "historical_date": date or state.active_historical_date,
         "from_cache": result["from_cache"],
         "items_sent": result["items_sent"],
     }

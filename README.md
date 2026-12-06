@@ -118,7 +118,7 @@ kubectl rollout status deployment/sound-player
 
 ### Docker Compose (without Minikube)
 
-To build and run all 5 services directly on your host Docker daemon (with fetch logs persisted in `./data/fetch-logs/`):
+To build and run all services directly on your host Docker daemon (with PostgreSQL data persisted in the `postgres-data` volume):
 
 ```fish
 docker compose up --build
@@ -142,6 +142,7 @@ docker compose up --build
 
    ```fish
    kubectl apply -k k8s/overlays/gke
+   kubectl rollout status deployment/postgres
    kubectl rollout status deployment/market-sentiment
    kubectl rollout status deployment/news-ingester
    kubectl rollout status deployment/market-indices
@@ -245,14 +246,15 @@ Both external-data services (`news-ingester` and `market-indices`) support fetch
   curl -X POST "http://localhost:8001/replay?date=2026-11-20&item_delay_seconds=5"
   ```
 
-- **Run in continuous offline replay mode (`fish`):**
+- **Switch modes at runtime without restarting pods (`fish`):**
 
   ```fish
-  # Minikube
-  kubectl set env deployment/market-indices deployment/news-ingester HISTORICAL_DATE=2026-11-20 REPLAY_MODE=true REPLAY_INTERVAL_SECONDS=5
+  # Replay a historical day step-by-step (auto-downloads into PostgreSQL if not cached yet)
+  ./scripts/set-mode.fish replay 2026-11-23 5
 
-  # Docker Compose
-  set -x HISTORICAL_DATE 2026-11-20
-  set -x REPLAY_MODE true
-  docker compose up
+  # Switch straight back to live feeds (no pod restarts, port-forwards stay up)
+  ./scripts/set-mode.fish live
+
+  # Check current mode
+  ./scripts/set-mode.fish status
   ```

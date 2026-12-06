@@ -158,14 +158,6 @@
     }
   });
 
-  for (const evtName of ["input", "change"]) {
-    document.addEventListener(evtName, (ev) => {
-      if (ev.target && ev.target.id === "master-volume") {
-        setMasterVolume(ev.target.value);
-      }
-    });
-  }
-
   function connectSSE() {
     const es = new EventSource("/events");
     es.addEventListener("snapshot", (ev) => {

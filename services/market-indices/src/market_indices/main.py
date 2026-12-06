@@ -3,10 +3,11 @@ import logging
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from market_indices.archive import (
     init_db,
@@ -29,21 +30,52 @@ logging.basicConfig(
 logger = logging.getLogger("market_indices")
 
 
+class ModePayload(BaseModel):
+    mode: Literal["live", "replay"]
+    historical_date: str | None = None
+    replay_interval_seconds: float | None = Field(default=None, ge=0.1, le=300.0)
+
+
 class IndicesState:
     def __init__(self) -> None:
         self.quotes: dict[str, IndexQuote] = {}
         self.last_poll_at: str | None = None
         self.mode: str = (
-            "replay"
-            if settings.replay_mode
-            else ("historical" if settings.historical_date else "live")
+            "replay" if (settings.replay_mode or settings.historical_date) else "live"
         )
         self.active_historical_date: str | None = settings.historical_date
+        self.replay_interval_seconds: float = settings.replay_interval_seconds
+        self.mode_version: int = 0
+        self.wake_event: asyncio.Event | None = None
         self.replayed_batches: int = 0
         self.poll_lock = asyncio.Lock()
 
 
 state = IndicesState()
+
+
+async def _wait_interruptible(
+    stop_event: asyncio.Event,
+    wake_event: asyncio.Event,
+    timeout: float,
+) -> bool:
+    """Wait up to timeout seconds; return True if interrupted by stop or mode change."""
+    if stop_event.is_set() or wake_event.is_set():
+        return True
+    stop_task = asyncio.create_task(stop_event.wait())
+    wake_task = asyncio.create_task(wake_event.wait())
+    done, pending = await asyncio.wait(
+        {stop_task, wake_task},
+        timeout=timeout,
+        return_when=asyncio.FIRST_COMPLETED,
+    )
+    for task in pending:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    return bool(done)
 
 
 def _apply_quote_dicts(quote_dicts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -136,17 +168,14 @@ async def poll_once(
     interval: str | None = None,
     refresh: bool = False,
 ) -> dict[str, Any]:
-    effective_date = (
-        historical_date if historical_date is not None else settings.historical_date
-    )
-    if effective_date:
-        parse_iso_date(effective_date)
+    if historical_date:
+        parse_iso_date(historical_date)
         effective_interval = interval or settings.historical_interval
 
         async with state.poll_lock:
             batches, from_cache = await _fetch_or_load_historical(
                 client,
-                effective_date,
+                historical_date,
                 interval=effective_interval,
                 refresh=refresh,
             )
@@ -154,8 +183,6 @@ async def poll_once(
             if batches:
                 latest_quotes = _apply_quote_dicts(batches[-1]["quotes"])
 
-            state.mode = "historical"
-            state.active_historical_date = effective_date
             return {
                 "from_cache": from_cache,
                 "ticks_available": len(batches),
@@ -184,8 +211,6 @@ async def poll_once(
 
         now = datetime.now(UTC)
         state.last_poll_at = now.isoformat()
-        state.mode = "live"
-        state.active_historical_date = None
 
         if valid_quotes and settings.fetch_log_enabled and settings.database_url:
             await asyncio.to_thread(
@@ -225,8 +250,6 @@ async def replay_records(
         async with state.poll_lock:
             applied = _apply_quote_dicts(record.get("quotes") or [])
             total_quotes += len(applied)
-            state.mode = "replay"
-            state.active_historical_date = record.get("historical_date")
             state.replayed_batches += 1
             logger.info(
                 "Replayed tick %d/%d (%d quotes, ts=%s) from postgresql",
@@ -245,56 +268,61 @@ async def replay_records(
     }
 
 
-async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> None:
-    if settings.replay_mode:
-        auto_fetched = False
-        while not stop_event.is_set():
+async def _poll_loop(
+    client: httpx.AsyncClient,
+    stop_event: asyncio.Event,
+    wake_event: asyncio.Event,
+) -> None:
+    auto_fetched_dates: set[str] = set()
+
+    while not stop_event.is_set():
+        wake_event.clear()
+        version = state.mode_version
+        mode = state.mode
+        target_date = state.active_historical_date
+
+        if mode == "replay":
             records = (
                 await asyncio.to_thread(
                     load_day_batches,
                     settings.database_url,
-                    settings.historical_date,
+                    target_date,
                 )
                 if settings.database_url
                 else []
             )
-            if not records and settings.historical_date and not auto_fetched:
-                auto_fetched = True
+            if not records and target_date and target_date not in auto_fetched_dates:
+                auto_fetched_dates.add(target_date)
                 logger.info(
                     "Date %s not found in PostgreSQL; downloading once for replay...",
-                    settings.historical_date,
+                    target_date,
                 )
                 try:
                     records, _ = await _fetch_or_load_historical(
                         client,
-                        settings.historical_date,
+                        target_date,
                         interval=settings.historical_interval,
                     )
                 except Exception:
                     logger.exception(
-                        "Failed to auto-download %s for replay",
-                        settings.historical_date,
+                        "Failed to auto-download %s for replay", target_date
                     )
+
             if not records:
                 logger.warning(
                     "No replay records found in PostgreSQL for date=%s; waiting...",
-                    settings.historical_date,
+                    target_date,
                 )
-                try:
-                    await asyncio.wait_for(
-                        stop_event.wait(), timeout=settings.replay_interval_seconds
-                    )
-                except TimeoutError:
-                    continue
+                await _wait_interruptible(
+                    stop_event, wake_event, state.replay_interval_seconds
+                )
                 continue
 
             for idx, record in enumerate(records):
-                if stop_event.is_set():
+                if stop_event.is_set() or state.mode_version != version:
                     break
                 async with state.poll_lock:
                     applied = _apply_quote_dicts(record.get("quotes") or [])
-                    state.mode = "replay"
-                    state.active_historical_date = record.get("historical_date")
                     state.replayed_batches += 1
                     logger.info(
                         "Replay tick %d/%d applied %d quotes (ts=%s)",
@@ -303,28 +331,27 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
                         len(applied),
                         record.get("recorded_at"),
                     )
-                try:
-                    await asyncio.wait_for(
-                        stop_event.wait(), timeout=settings.replay_interval_seconds
-                    )
-                except TimeoutError:
-                    continue
+                if await _wait_interruptible(
+                    stop_event, wake_event, state.replay_interval_seconds
+                ):
+                    break
 
-            if not settings.replay_loop:
-                break
-        return
+            if (
+                not settings.replay_loop
+                and not stop_event.is_set()
+                and state.mode_version == version
+            ):
+                await _wait_interruptible(stop_event, wake_event, 3600.0)
+            continue
 
-    while not stop_event.is_set():
         try:
             await poll_once(client)
         except Exception:
             logger.exception("Unexpected error during market index poll cycle")
-        try:
-            await asyncio.wait_for(
-                stop_event.wait(), timeout=settings.poll_interval_seconds
-            )
-        except TimeoutError:
-            continue
+
+        await _wait_interruptible(
+            stop_event, wake_event, settings.poll_interval_seconds
+        )
 
 
 @asynccontextmanager
@@ -334,11 +361,14 @@ async def lifespan(app: FastAPI):
     client = httpx.AsyncClient(timeout=settings.http_timeout_seconds)
     app.state.http_client = client
     stop_event = asyncio.Event()
-    task = asyncio.create_task(_poll_loop(client, stop_event))
+    wake_event = asyncio.Event()
+    state.wake_event = wake_event
+    task = asyncio.create_task(_poll_loop(client, stop_event, wake_event))
     try:
         yield
     finally:
         stop_event.set()
+        wake_event.set()
         task.cancel()
         try:
             await task
@@ -356,13 +386,52 @@ def health() -> dict[str, Any]:
         "status": "ok",
         "mode": state.mode,
         "historical_date": state.active_historical_date,
+        "replay_interval_seconds": state.replay_interval_seconds,
         "indices_configured": len(settings.index_symbols),
         "indices_loaded": len(state.quotes),
         "database_configured": bool(settings.database_url),
-        "replay_mode": settings.replay_mode,
         "replayed_batches": state.replayed_batches,
         "last_poll_at": state.last_poll_at,
     }
+
+
+@app.get("/mode")
+def get_mode() -> dict[str, Any]:
+    return {
+        "mode": state.mode,
+        "historical_date": state.active_historical_date,
+        "replay_interval_seconds": state.replay_interval_seconds,
+    }
+
+
+@app.post("/mode")
+def set_mode(payload: ModePayload) -> dict[str, Any]:
+    if payload.historical_date:
+        try:
+            parse_iso_date(payload.historical_date)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid historical_date {payload.historical_date!r}; expected YYYY-MM-DD",
+            ) from exc
+
+    state.mode = payload.mode
+    state.active_historical_date = (
+        None if payload.mode == "live" else payload.historical_date
+    )
+    if payload.replay_interval_seconds is not None:
+        state.replay_interval_seconds = payload.replay_interval_seconds
+    state.mode_version += 1
+    if state.wake_event is not None:
+        state.wake_event.set()
+
+    logger.info(
+        "Mode switched -> mode=%s historical_date=%s replay_interval=%.1fs",
+        state.mode,
+        state.active_historical_date,
+        state.replay_interval_seconds,
+    )
+    return get_mode()
 
 
 @app.get("/indices")
@@ -420,7 +489,7 @@ async def trigger_poll(
     )
     return {
         "mode": state.mode,
-        "historical_date": state.active_historical_date,
+        "historical_date": date or state.active_historical_date,
         "from_cache": result["from_cache"],
         "ticks_available": result["ticks_available"],
         "updated_count": len(result["indices"]),

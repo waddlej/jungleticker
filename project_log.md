@@ -31,3 +31,13 @@
 - Trimmed Docker images (dropped `accelerate`, `bitsandbytes`, `triton`, headers, static libs, `__pycache__`) and halved K8s CPU/RAM requests (`900m`/`2688Mi` -> `450m`/`1856Mi`).
 - Updated `README.md` TODOs; removed unused `src/jungleticker/`.
 - Converted root `pyproject.toml` + `uv.lock` into a `uv` workspace (`services/*`) and synced `.venv`.
+- Added PostgreSQL (`postgres:17-alpine` + PVC) for persistent live/historical logging, download-once caching, and `5m` intraday bar replay (dropped Redpanda/`confluent-kafka`).
+- Added auto-download on cache miss in `REPLAY_MODE=true` for `market-indices` and `news-ingester`.
+- Added `scripts/port-forward.fish` to refresh Minikube port-forwards cleanly.
+- Fixed `sound-player` graph line thickness (`mode="lines"`) and ordered `PROFILE_BANDS` top-down (`sunny_canopy` -> `monsoon_storm`).
+
+## References
+- Crossfade / Web Audio API: https://webaudioapi.com/
+- Loop audio sources:
+  - https://ocularsounds.com/products/rainforest
+  - https://pixabay.com/sound-effects/nature-heavy-rain-233883
