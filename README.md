@@ -21,22 +21,23 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 
 ### Services
 
-| Service | Directory | Port | Compute | Purpose |
-| :--- | :--- | :---: | :---: | :--- |
-| **`market-sentiment`** | `services/market-sentiment/` | `8000` | GPU | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`). |
-| **`news-ingester`** | `services/news-ingester/` | `8001` | CPU | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
-| **`market-indices`** | `services/market-indices/` | `8002` | CPU | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
-| **`market-signal`** | `services/market-signal/` | `8003` | CPU | Combines `market-sentiment` and `market-indices` with EMA smoothing and hysteresis into a single market signal and background soundscape profile (`GET /signal`, `GET /profiles`, `POST /poll`, `GET /healthz`). |
+| Service                | Directory                    |  Port  | Compute | Purpose                                                                                                                                                                                                                                                  |
+| :--------------------- | :--------------------------- | :----: | :-----: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`market-sentiment`** | `services/market-sentiment/` | `8000` |   GPU   | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`).                                                                                                                                                    |
+| **`news-ingester`**    | `services/news-ingester/`    | `8001` |   CPU   | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                     |
+| **`market-indices`**   | `services/market-indices/`   | `8002` |   CPU   | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
+| **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing and hysteresis into a single market signal and background soundscape profile (`GET /signal`, `GET /profiles`, `POST /poll`, `GET /healthz`).                                         |
+| **`sound-player`**     | `services/sound-player/`     | `8004` |   CPU   | FastAPI + Plotly Dash dashboard and Web Audio API mixer that blends background jungle loops from `market-signal`, plots sentiment history, and logs/plays triggered events (`GET /`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`).    |
 
 ### Background Soundscape Profiles
 
-| Smoothed Signal | Profile ID | Mood |
-| :--- | :--- | :--- |
-| `0.50` to `1.00` | `sunny_canopy` | Strong bullish — lively morning jungle chorus |
-| `0.15` to `0.50` | `calm_forest` | Mild bullish — peaceful rainforest and soft birdsong |
-| `-0.15` to `0.15` | `ambient_jungle` | Neutral — steady crickets and rustling leaves |
-| `-0.50` to `-0.15` | `gathering_storm` | Mild bearish — rising wind and distant thunder |
-| `-1.00` to `-0.50` | `monsoon_storm` | Strong bearish — heavy downpour and rolling thunder |
+| Smoothed Signal    | Profile ID        | Mood                                                 |
+| :----------------- | :---------------- | :--------------------------------------------------- |
+| `0.50` to `1.00`   | `sunny_canopy`    | Strong bullish — lively morning jungle chorus        |
+| `0.15` to `0.50`   | `calm_forest`     | Mild bullish — peaceful rainforest and soft birdsong |
+| `-0.15` to `0.15`  | `ambient_jungle`  | Neutral — steady crickets and rustling leaves        |
+| `-0.50` to `-0.15` | `gathering_storm` | Mild bearish — rising wind and distant thunder       |
+| `-1.00` to `-0.50` | `monsoon_storm`   | Strong bearish — heavy downpour and rolling thunder  |
 
 ## Dependencies
 
@@ -66,19 +67,56 @@ kubectl rollout status deployment/market-sentiment
 kubectl rollout status deployment/news-ingester
 kubectl rollout status deployment/market-indices
 kubectl rollout status deployment/market-signal
+kubectl rollout status deployment/sound-player
 ```
 
-#### Rebuilding after code changes
+#### Rebuilding and restarting services (Minikube)
+
+**Entire batch (all 5 services):**
 
 ```fish
 minikube docker-env --shell fish | source
 docker compose build
-kubectl rollout restart deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal
+kubectl rollout restart deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal deployment/sound-player
+for svc in market-sentiment news-ingester market-indices market-signal sound-player
+    kubectl rollout status deployment/$svc
+end
+```
+
+**Individual services (rebuild + restart, or restart only by omitting `docker compose build`):**
+
+```fish
+minikube docker-env --shell fish | source
+
+# market-sentiment (GPU — uses Recreate strategy so old pod stops before new pod starts)
+docker compose build market-sentiment
+kubectl rollout restart deployment/market-sentiment
+kubectl rollout status deployment/market-sentiment
+
+# news-ingester
+docker compose build news-ingester
+kubectl rollout restart deployment/news-ingester
+kubectl rollout status deployment/news-ingester
+
+# market-indices
+docker compose build market-indices
+kubectl rollout restart deployment/market-indices
+kubectl rollout status deployment/market-indices
+
+# market-signal
+docker compose build market-signal
+kubectl rollout restart deployment/market-signal
+kubectl rollout status deployment/market-signal
+
+# sound-player
+docker compose build sound-player
+kubectl rollout restart deployment/sound-player
+kubectl rollout status deployment/sound-player
 ```
 
 ### Docker Compose (without Minikube)
 
-To build and run all 4 services directly on your host Docker daemon (with fetch logs persisted in `./data/fetch-logs/`):
+To build and run all 5 services directly on your host Docker daemon (with fetch logs persisted in `./data/fetch-logs/`):
 
 ```fish
 docker compose up --build
@@ -90,7 +128,7 @@ docker compose up --build
 
    ```fish
    docker compose build
-   for svc in market-sentiment news-ingester market-indices market-signal
+   for svc in market-sentiment news-ingester market-indices market-signal sound-player
        docker tag $svc:local REGION-docker.pkg.dev/PROJECT_ID/jungleticker/$svc:latest
        docker push REGION-docker.pkg.dev/PROJECT_ID/jungleticker/$svc:latest
    end
@@ -106,6 +144,7 @@ docker compose up --build
    kubectl rollout status deployment/news-ingester
    kubectl rollout status deployment/market-indices
    kubectl rollout status deployment/market-signal
+   kubectl rollout status deployment/sound-player
    ```
 
 ## Usage
@@ -119,6 +158,7 @@ kubectl port-forward svc/market-sentiment 8000:80 &
 kubectl port-forward svc/news-ingester 8001:80 &
 kubectl port-forward svc/market-indices 8002:80 &
 kubectl port-forward svc/market-signal 8003:80 &
+kubectl port-forward svc/sound-player 8004:80 &
 ```
 
 ### Checking Live Outputs
@@ -140,6 +180,14 @@ curl -X POST http://localhost:8000/predict-sentiment \
 
 # Manually trigger an RSS poll
 curl -X POST http://localhost:8001/poll
+
+# Open the Plotly Dash + Web Audio dashboard
+# http://localhost:8004
+
+# Send a test trigger sound event to sound-player
+curl -X POST http://localhost:8004/triggers \
+  -H "Content-Type: application/json" \
+  -d '{"sound_id": "thunderclap", "symbol": "NVDA", "reason": "NVDA dropped 4.5% in 5m", "volume": 0.9}'
 ```
 
 Watch live logs in Minikube:

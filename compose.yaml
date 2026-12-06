@@ -61,3 +61,18 @@ services:
     depends_on:
       - market-sentiment
       - market-indices
+
+  sound-player:
+    image: sound-player:local
+    build:
+      context: ./services/sound-player
+    ports:
+      - "8004:8004"
+    environment:
+      SIGNAL_URL: http://market-signal:8003/signal
+      POLL_INTERVAL_SECONDS: "5"
+      SOUNDS_DIR: /app/assets/sounds
+    volumes:
+      - ./services/sound-player/assets/sounds:/app/assets/sounds
+    depends_on:
+      - market-signal

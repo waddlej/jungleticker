@@ -122,10 +122,13 @@ async def poll_once(
 
 
 async def _send_recorded_batch(
-    client: httpx.AsyncClient, record: dict[str, Any]
+    client: httpx.AsyncClient,
+    record: dict[str, Any],
+    item_delay_seconds: float = 0.0,
 ) -> int:
     sent = 0
-    for raw in record.get("items") or []:
+    items = record.get("items") or []
+    for idx, raw in enumerate(items):
         item = NewsItem(
             id=raw.get("id", ""),
             source=raw.get("source", "replay"),
@@ -138,7 +141,10 @@ async def _send_recorded_batch(
         if await send_to_sentiment(client, item):
             state.sent_count += 1
             sent += 1
+            state.last_poll_at = datetime.now(UTC).isoformat()
             logger.info("Replay sent | %s | %s", item.source, item.title)
+        if item_delay_seconds > 0 and idx < len(items) - 1:
+            await asyncio.sleep(item_delay_seconds)
     state.last_poll_at = datetime.now(UTC).isoformat()
     state.mode = "replay"
     state.active_historical_date = record.get("historical_date")
@@ -151,6 +157,7 @@ async def replay_records(
     log_path: str,
     historical_date: str | None = None,
     delay_seconds: float = 0.5,
+    item_delay_seconds: float = 2.0,
     limit: int | None = None,
 ) -> dict[str, Any]:
     records = load_records(log_path, historical_date=historical_date, limit=limit)
@@ -160,7 +167,9 @@ async def replay_records(
     total_sent = 0
     for idx, record in enumerate(records):
         async with state.poll_lock:
-            total_sent += await _send_recorded_batch(client, record)
+            total_sent += await _send_recorded_batch(
+                client, record, item_delay_seconds=item_delay_seconds
+            )
         if delay_seconds > 0 and idx < len(records) - 1:
             await asyncio.sleep(delay_seconds)
 
@@ -194,7 +203,11 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
                 if stop_event.is_set():
                     break
                 async with state.poll_lock:
-                    await _send_recorded_batch(client, record)
+                    await _send_recorded_batch(
+                        client,
+                        record,
+                        item_delay_seconds=settings.replay_interval_seconds,
+                    )
                 try:
                     await asyncio.wait_for(
                         stop_event.wait(), timeout=settings.replay_interval_seconds
@@ -308,6 +321,12 @@ async def trigger_replay(
         default=None, description="Optional historical_date filter (YYYY-MM-DD)."
     ),
     delay_seconds: float = Query(default=0.5, ge=0.0, le=60.0),
+    item_delay_seconds: float = Query(
+        default=2.0,
+        ge=0.0,
+        le=60.0,
+        description="Seconds to pause between each headline within a batch.",
+    ),
     limit: int | None = Query(default=None, ge=1, le=500),
 ) -> dict[str, Any]:
     log_path = path or settings.replay_log_path or settings.fetch_log_path
@@ -316,5 +335,6 @@ async def trigger_replay(
         log_path=log_path,
         historical_date=date,
         delay_seconds=delay_seconds,
+        item_delay_seconds=item_delay_seconds,
         limit=limit,
     )

@@ -18,6 +18,9 @@ images:
   - name: market-signal
     newName: REGION-docker.pkg.dev/PROJECT_ID/jungleticker/market-signal
     newTag: latest
+  - name: sound-player
+    newName: REGION-docker.pkg.dev/PROJECT_ID/jungleticker/sound-player
+    newTag: latest
 
 patches:
   - path: patch.yaml

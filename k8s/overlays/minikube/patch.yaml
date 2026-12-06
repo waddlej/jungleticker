@@ -69,3 +69,21 @@ metadata:
   name: market-signal
 spec:
   type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sound-player
+spec:
+  template:
+    spec:
+      containers:
+        - name: sound-player
+          imagePullPolicy: Never
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sound-player
+spec:
+  type: NodePort

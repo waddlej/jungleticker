@@ -17,6 +17,9 @@ images:
   - name: market-signal
     newName: market-signal
     newTag: local
+  - name: sound-player
+    newName: sound-player
+    newTag: local
 
 patches:
   - path: patch.yaml

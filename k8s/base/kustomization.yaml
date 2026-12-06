@@ -10,3 +10,5 @@ resources:
   - market-indices-service.yaml
   - market-signal-deployment.yaml
   - market-signal-service.yaml
+  - sound-player-deployment.yaml
+  - sound-player-service.yaml
