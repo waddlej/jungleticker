@@ -4,23 +4,31 @@ kind: Kustomization
 resources:
   - ../../base
 
-# Update REGION and PROJECT_ID to match your Google Artifact Registry repository.
+# Update us-central1 and jungleticker to match your Google Artifact Registry repository.
 images:
   - name: market-sentiment
-    newName: REGION-docker.pkg.dev/PROJECT_ID/jungleticker/market-sentiment
+    newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/market-sentiment
     newTag: latest
   - name: news-ingester
-    newName: REGION-docker.pkg.dev/PROJECT_ID/jungleticker/news-ingester
+    newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/news-ingester
     newTag: latest
   - name: market-indices
-    newName: REGION-docker.pkg.dev/PROJECT_ID/jungleticker/market-indices
+    newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/market-indices
     newTag: latest
   - name: market-signal
-    newName: REGION-docker.pkg.dev/PROJECT_ID/jungleticker/market-signal
+    newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/market-signal
     newTag: latest
   - name: sound-player
-    newName: REGION-docker.pkg.dev/PROJECT_ID/jungleticker/sound-player
+    newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/sound-player
     newTag: latest
 
 patches:
   - path: patch.yaml
+  - target:
+      kind: Deployment
+      name: market-sentiment
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/containers/0/resources/requests/nvidia.com~1gpu
+      - op: remove
+        path: /spec/template/spec/containers/0/resources/limits/nvidia.com~1gpu

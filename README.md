@@ -219,6 +219,11 @@ Use `scripts/set-mode.fish` to switch `market-indices` and `news-ingester` betwe
 
 # Check the active mode on both services
 ./scripts/set-mode.fish status
+
+# On GKE (automatically opens & closes temporary port-forwards):
+./scripts/gke-set-mode.fish replay 2026-11-23 5
+./scripts/gke-set-mode.fish live
+./scripts/gke-set-mode.fish status
 ```
 
 ### PostgreSQL Archive & Manual Replay API

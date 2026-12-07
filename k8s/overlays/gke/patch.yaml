@@ -5,13 +5,6 @@ metadata:
 spec:
   template:
     spec:
-      # Match your GKE GPU node pool accelerator (e.g., nvidia-tesla-t4, nvidia-l4).
-      nodeSelector:
-        cloud.google.com/gke-accelerator: nvidia-tesla-t4
-      tolerations:
-        - key: nvidia.com/gpu
-          operator: Exists
-          effect: NoSchedule
       containers:
         - name: market-sentiment
           imagePullPolicy: Always

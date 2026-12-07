@@ -20,6 +20,7 @@ env/
 .env
 .env.*
 !.env.example
+scripts/gke_env.fish
 *.pem
 *.key
 *.crt

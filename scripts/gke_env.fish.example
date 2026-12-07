@@ -1,0 +1,18 @@
+# Copy to scripts/gke_env.fish, fill in your GCP IDs, and source in fish:
+#   cp scripts/gke_env.fish.example scripts/gke_env.fish
+#   source scripts/gke_env.fish
+
+set -q PROJECT_ID; or set -gx PROJECT_ID your-gcp-project-id
+set -q ORG_ID; or set -gx ORG_ID your-gcp-org-id
+set -q REGION; or set -gx REGION us-central1
+set -q ZONE; or set -gx ZONE us-central1-a
+set -q GKE_CLUSTER; or set -gx GKE_CLUSTER jungleticker-cluster
+set -q AR_REPO; or set -gx AR_REPO $REGION-docker.pkg.dev/$PROJECT_ID/jungleticker
+
+echo "JungleTicker GCP env:"
+echo "  PROJECT_ID  = $PROJECT_ID"
+echo "  ORG_ID      = $ORG_ID"
+echo "  REGION      = $REGION"
+echo "  ZONE        = $ZONE"
+echo "  GKE_CLUSTER = $GKE_CLUSTER"
+echo "  AR_REPO     = $AR_REPO"
