@@ -1,19 +1,13 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 from fastapi import FastAPI
 
-from market_signal.aggregator import (
-    SoundProfile,
-    compute_signal,
-    profiles_as_dicts,
-    select_sound_profile,
-)
+from market_signal.aggregator import compute_signal
 from market_signal.config import settings
 
 logging.basicConfig(
@@ -27,7 +21,6 @@ class SignalState:
     def __init__(self) -> None:
         self.raw_signal: float | None = None
         self.smoothed_signal: float | None = None
-        self.sound_profile: SoundProfile | None = None
         self.components: dict[str, Any] = {}
         self.data_mode: str | None = None
         self.data_date: str | None = None
@@ -52,7 +45,6 @@ def _snapshot() -> dict[str, Any]:
     return {
         "raw_signal": state.raw_signal,
         "smoothed_signal": state.smoothed_signal,
-        "sound_profile": asdict(state.sound_profile) if state.sound_profile else None,
         "components": state.components,
         "data_mode": state.data_mode,
         "data_date": state.data_date,
@@ -89,26 +81,13 @@ async def poll_once(client: httpx.AsyncClient) -> dict[str, Any]:
                     alpha * raw_signal + (1.0 - alpha) * state.smoothed_signal, 4
                 )
 
-            prev_id = state.sound_profile.id if state.sound_profile else None
-            state.sound_profile = select_sound_profile(
-                state.smoothed_signal, state.sound_profile, settings.hysteresis
+            logger.info(
+                "Signal=%+.4f (raw=%+.4f) | mode=%s date=%s",
+                state.smoothed_signal,
+                state.raw_signal,
+                state.data_mode or "unknown",
+                state.data_date or "n/a",
             )
-
-            if state.sound_profile.id != prev_id:
-                logger.info(
-                    "Soundscape changed: %s -> %s (signal=%+.4f, raw=%+.4f)",
-                    prev_id,
-                    state.sound_profile.id,
-                    state.smoothed_signal,
-                    state.raw_signal,
-                )
-            else:
-                logger.info(
-                    "Signal=%+.4f (raw=%+.4f) | sound=%s",
-                    state.smoothed_signal,
-                    state.raw_signal,
-                    state.sound_profile.id,
-                )
 
         return _snapshot()
 
@@ -153,7 +132,8 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "smoothed_signal": state.smoothed_signal,
-        "sound_profile": state.sound_profile.id if state.sound_profile else None,
+        "data_mode": state.data_mode,
+        "data_date": state.data_date,
         "updated_at": state.updated_at,
     }
 
@@ -161,11 +141,6 @@ def health() -> dict[str, Any]:
 @app.get("/signal")
 def get_signal() -> dict[str, Any]:
     return _snapshot()
-
-
-@app.get("/profiles")
-def get_profiles() -> dict[str, Any]:
-    return {"profiles": profiles_as_dicts()}
 
 
 @app.post("/poll")

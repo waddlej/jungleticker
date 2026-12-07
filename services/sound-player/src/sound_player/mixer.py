@@ -1,4 +1,5 @@
 import math
+from typing import Any
 
 # Anchor centers for the 5 background jungle soundscape profiles in [-1.0, 1.0].
 PROFILE_ANCHORS: list[tuple[str, float]] = [
@@ -9,12 +10,13 @@ PROFILE_ANCHORS: list[tuple[str, float]] = [
     ("sunny_canopy", 0.75),
 ]
 
-PROFILE_BANDS: list[dict[str, object]] = [
+PROFILE_BANDS: list[dict[str, Any]] = [
     {
         "id": "sunny_canopy",
         "label": "Sunny Canopy",
         "min": 0.50,
         "max": 1.0,
+        "description": "Strong rally: bright birdsong and lively daytime canopy",
         "color": "rgba(16, 185, 129, 0.16)",
     },
     {
@@ -22,6 +24,7 @@ PROFILE_BANDS: list[dict[str, object]] = [
         "label": "Calm Forest",
         "min": 0.15,
         "max": 0.50,
+        "description": "Positive drift: calm breeze, gentle brook, soft birds",
         "color": "rgba(34, 197, 94, 0.12)",
     },
     {
@@ -29,6 +32,7 @@ PROFILE_BANDS: list[dict[str, object]] = [
         "label": "Ambient Jungle",
         "min": -0.15,
         "max": 0.15,
+        "description": "Neutral market: steady insects and quiet foliage",
         "color": "rgba(148, 163, 184, 0.10)",
     },
     {
@@ -36,6 +40,7 @@ PROFILE_BANDS: list[dict[str, object]] = [
         "label": "Gathering Storm",
         "min": -0.50,
         "max": -0.15,
+        "description": "Cautious pullback: rising wind and light rain",
         "color": "rgba(234, 88, 12, 0.12)",
     },
     {
@@ -43,9 +48,53 @@ PROFILE_BANDS: list[dict[str, object]] = [
         "label": "Monsoon Storm",
         "min": -1.0,
         "max": -0.50,
+        "description": "Severe selloff: heavy rain and rolling thunder",
         "color": "rgba(220, 38, 38, 0.14)",
     },
 ]
+
+
+def _profile_public(band: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": band["id"],
+        "label": band["label"],
+        "min": band["min"],
+        "max": band["max"],
+        "description": band["description"],
+    }
+
+
+def profiles_as_dicts() -> list[dict[str, Any]]:
+    return [_profile_public(band) for band in PROFILE_BANDS]
+
+
+def select_sound_profile(
+    score: float | None,
+    current_profile: dict[str, Any] | None = None,
+    hysteresis: float = 0.05,
+) -> dict[str, Any] | None:
+    """Map a smoothed signal in [-1.0, 1.0] to a soundscape profile with hysteresis."""
+    if score is None:
+        return None
+
+    clamped = max(-1.0, min(1.0, float(score)))
+
+    if current_profile is not None:
+        current_id = current_profile.get("id")
+        for band in PROFILE_BANDS:
+            if band["id"] == current_id:
+                low = float(band["min"]) - hysteresis
+                high = float(band["max"]) + hysteresis
+                if low <= clamped <= high:
+                    return _profile_public(band)
+                break
+
+    ascending = list(reversed(PROFILE_BANDS))
+    for idx, band in enumerate(ascending):
+        if idx == len(ascending) - 1 or clamped < float(band["max"]):
+            return _profile_public(band)
+
+    return _profile_public(PROFILE_BANDS[0])
 
 
 def compute_blend_weights(signal: float | None) -> dict[str, float]:

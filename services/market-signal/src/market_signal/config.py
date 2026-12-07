@@ -38,9 +38,6 @@ class Settings:
     ema_alpha: float = field(
         default_factory=lambda: float(os.getenv("EMA_ALPHA", "0.30"))
     )
-    hysteresis: float = field(
-        default_factory=lambda: float(os.getenv("HYSTERESIS", "0.05"))
-    )
 
 
 settings = Settings()

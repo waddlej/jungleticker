@@ -40,6 +40,9 @@ class Settings:
     sounds_dir: str = field(
         default_factory=lambda: os.getenv("SOUNDS_DIR", "/app/assets/sounds")
     )
+    hysteresis: float = field(
+        default_factory=lambda: float(os.getenv("HYSTERESIS", "0.05"))
+    )
     google_client_id: str | None = field(
         default_factory=lambda: _clean_optional(os.getenv("GOOGLE_CLIENT_ID"))
     )

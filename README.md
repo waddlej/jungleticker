@@ -28,8 +28,8 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 | **`market-sentiment`** | `services/market-sentiment/` | `8000` | GPU (local) / CPU (GKE) | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`). |
 | **`news-ingester`**    | `services/news-ingester/`    | `8001` |   CPU   | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                     |
 | **`market-indices`**   | `services/market-indices/`   | `8002` |   CPU   | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
-| **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing and hysteresis into a single market signal and background soundscape profile (`GET /signal`, `GET /profiles`, `POST /poll`, `GET /healthz`).                                         |
-| **`sound-player`**     | `services/sound-player/`     | `8004` |   CPU   | FastAPI + Plotly Dash dashboard and Web Audio API mixer that blends background jungle loops from `market-signal`, plots sentiment history, and logs/plays triggered events (`GET /`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`).    |
+| **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing into a single normalized market signal (`GET /signal`, `POST /poll`, `GET /healthz`).                                                                                                |
+| **`sound-player`**     | `services/sound-player/`     | `8004` |   CPU   | FastAPI + Plotly Dash dashboard and Web Audio API mixer that maps `market-signal` with hysteresis to background jungle soundscape profiles, blends loops, plots sentiment history, and logs/plays triggered events (`GET /`, `GET /profiles`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`). |
 
 ### Background Soundscape Profiles
 
@@ -190,9 +190,9 @@ If running in Minikube, use the helper script (automatically stops and recreates
 ### Checking Live Outputs
 
 ```fish
-# Aggregate market signal & active background jungle soundscape
+# Aggregate market signal & background jungle soundscape profiles
 curl http://localhost:8003/signal
-curl http://localhost:8003/profiles
+curl http://localhost:8004/profiles
 
 # Latest market indices & percentage changes
 curl http://localhost:8002/indices

@@ -22,6 +22,7 @@ from sound_player.auth import router as auth_router
 from sound_player.config import settings
 from sound_player.dashboard import create_dash_app
 from sound_player.hub import EventHub
+from sound_player.mixer import profiles_as_dicts
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,6 +35,7 @@ hub = EventHub(
     max_trigger_history=settings.max_trigger_history,
     default_cooldown_seconds=settings.default_trigger_cooldown_seconds,
     sounds_dir=settings.sounds_dir,
+    hysteresis=settings.hysteresis,
 )
 
 
@@ -133,7 +135,7 @@ class AuthASGIMiddleware:
             if not session.get("user"):
                 is_api_or_dash = (
                     method != "GET"
-                    or path in {"/state", "/events", "/sounds"}
+                    or path in {"/state", "/events", "/sounds", "/profiles"}
                     or path.startswith(("/sounds/", "/_dash-"))
                 )
                 if is_api_or_dash:
@@ -183,6 +185,11 @@ def get_state() -> dict[str, Any]:
 @app.get("/sounds")
 def list_sounds() -> dict[str, dict[str, str]]:
     return hub.list_sounds()
+
+
+@app.get("/profiles")
+def get_profiles() -> dict[str, Any]:
+    return {"profiles": profiles_as_dicts()}
 
 
 @app.get("/sounds/{category}/{filename}")

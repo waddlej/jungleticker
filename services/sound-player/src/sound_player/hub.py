@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sound_player.mixer import compute_blend_weights
+from sound_player.mixer import compute_blend_weights, select_sound_profile
 
 AUDIO_EXTENSIONS = {".ogg", ".mp3", ".wav", ".m4a", ".flac"}
 
@@ -20,15 +20,18 @@ class EventHub:
         max_trigger_history: int,
         default_cooldown_seconds: float,
         sounds_dir: str,
+        hysteresis: float = 0.05,
     ) -> None:
         self._lock = threading.Lock()
         self._signal_history: deque[dict[str, Any]] = deque(maxlen=max_signal_history)
         self._trigger_history: deque[dict[str, Any]] = deque(maxlen=max_trigger_history)
         self._current_signal: dict[str, Any] | None = None
+        self._current_profile: dict[str, Any] | None = None
         self._blend_weights: dict[str, float] = compute_blend_weights(None)
         self._last_trigger_monotonic: dict[str, float] = {}
         self._default_cooldown = default_cooldown_seconds
         self._sounds_dir = Path(sounds_dir)
+        self._hysteresis = hysteresis
         self._subscribers: set[asyncio.Queue[tuple[str, dict[str, Any]]]] = set()
 
     def list_sounds(self) -> dict[str, dict[str, str]]:
@@ -50,18 +53,25 @@ class EventHub:
         timestamp = payload.get("updated_at") or datetime.now(UTC).isoformat()
         blend = compute_blend_weights(smoothed)
 
-        point = {
-            "timestamp": timestamp,
-            "raw_signal": raw,
-            "smoothed_signal": smoothed,
-            "sound_profile": payload.get("sound_profile"),
-            "components": payload.get("components") or {},
-            "data_mode": payload.get("data_mode"),
-            "data_date": payload.get("data_date"),
-            "blend_weights": blend,
-        }
-
         with self._lock:
+            sound_profile = select_sound_profile(
+                smoothed,
+                current_profile=self._current_profile,
+                hysteresis=self._hysteresis,
+            )
+            self._current_profile = sound_profile
+
+            point = {
+                "timestamp": timestamp,
+                "raw_signal": raw,
+                "smoothed_signal": smoothed,
+                "sound_profile": sound_profile,
+                "components": payload.get("components") or {},
+                "data_mode": payload.get("data_mode"),
+                "data_date": payload.get("data_date"),
+                "blend_weights": blend,
+            }
+
             self._current_signal = point
             self._blend_weights = blend
             if (smoothed is not None or raw is not None) and (
