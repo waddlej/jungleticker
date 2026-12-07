@@ -17,3 +17,5 @@ resources:
   - sound-player-service.yaml
   - time-service-deployment.yaml
   - time-service-service.yaml
+  - health-monitor-deployment.yaml
+  - health-monitor-service.yaml

@@ -105,3 +105,21 @@ metadata:
   name: time-service
 spec:
   type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: health-monitor
+spec:
+  template:
+    spec:
+      containers:
+        - name: health-monitor
+          imagePullPolicy: Never
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: health-monitor
+spec:
+  type: NodePort

@@ -24,6 +24,9 @@ images:
   - name: time-service
     newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/time-service
     newTag: latest
+  - name: health-monitor
+    newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/health-monitor
+    newTag: latest
 
 patches:
   - path: patch.yaml

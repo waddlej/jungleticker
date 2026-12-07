@@ -5,6 +5,7 @@ description = "JungleTicker microservices workspace"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "health-monitor",
     "market-indices",
     "market-sentiment",
     "market-signal",
@@ -17,6 +18,7 @@ dependencies = [
 members = ["services/*"]
 
 [tool.uv.sources]
+health-monitor = { workspace = true }
 market-indices = { workspace = true }
 market-sentiment = { workspace = true }
 market-signal = { workspace = true }

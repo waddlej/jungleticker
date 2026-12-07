@@ -4,6 +4,7 @@ requires-python = ">=3.12"
 
 [manifest]
 members = [
+    "health-monitor",
     "jungleticker",
     "market-indices",
     "market-sentiment",
@@ -412,6 +413,27 @@ wheels = [
 ]
 
 [[package]]
+name = "health-monitor"
+version = "0.1.0"
+source = { editable = "services/health-monitor" }
+dependencies = [
+    { name = "a2wsgi" },
+    { name = "dash" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "a2wsgi", specifier = ">=1.10.0" },
+    { name = "dash", specifier = ">=2.18.0" },
+    { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "httpx", specifier = ">=0.28.0" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
+
+[[package]]
 name = "hf-xet"
 version = "1.8.0"
 source = { registry = "https://pypi.org/simple" }
@@ -579,6 +601,7 @@ name = "jungleticker"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "health-monitor" },
     { name = "market-indices" },
     { name = "market-sentiment" },
     { name = "market-signal" },
@@ -589,6 +612,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "health-monitor", editable = "services/health-monitor" },
     { name = "market-indices", editable = "services/market-indices" },
     { name = "market-sentiment", editable = "services/market-sentiment" },
     { name = "market-signal", editable = "services/market-signal" },

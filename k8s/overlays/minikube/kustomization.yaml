@@ -23,6 +23,9 @@ images:
   - name: time-service
     newName: time-service
     newTag: local
+  - name: health-monitor
+    newName: health-monitor
+    newTag: local
 
 patches:
   - path: patch.yaml

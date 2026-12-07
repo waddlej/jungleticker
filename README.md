@@ -31,6 +31,7 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 | **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing and time-scaled staleness weight decay into a single normalized market signal (`GET /signal`, `POST /poll`, `GET /healthz`). |
 | **`sound-player`**     | `services/sound-player/`     | `8004` |   CPU   | FastAPI + Plotly Dash dashboard and Web Audio API mixer that maps `market-signal` with hysteresis to background jungle soundscape profiles, blends loops, plots sentiment history, and logs/plays triggered events (`GET /`, `GET /profiles`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`). |
 | **`time-service`**     | `services/time-service/`     | `8005` |   CPU   | Shared simulation clock and live/replay mode control plane that synchronizes `market-indices`, `news-ingester`, and `market-signal` (`GET /time`, `GET/POST /mode`, `POST /pause`, `POST /resume`, `GET /healthz`). |
+| **`health-monitor`**   | `services/health-monitor/`   | `8006` |   CPU   | FastAPI + Plotly Dash dashboard that polls and logs `/healthz` outputs and response latency across all other services (`GET /`, `GET /status`, `GET /logs`, `POST /poll`, `GET /healthz`). |
 
 ### Background Soundscape Profiles
 
@@ -72,17 +73,18 @@ kubectl rollout status deployment/news-ingester
 kubectl rollout status deployment/market-indices
 kubectl rollout status deployment/market-signal
 kubectl rollout status deployment/sound-player
+kubectl rollout status deployment/health-monitor
 ```
 
 #### Rebuilding and restarting services (Minikube)
 
-**Entire batch (all 6 services):**
+**Entire batch (all 7 services):**
 
 ```fish
 minikube docker-env --shell fish | source
 docker compose build
-kubectl rollout restart deployment/time-service deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal deployment/sound-player
-for svc in time-service market-sentiment news-ingester market-indices market-signal sound-player
+kubectl rollout restart deployment/time-service deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal deployment/sound-player deployment/health-monitor
+for svc in time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor
     kubectl rollout status deployment/$svc
 end
 ```
@@ -121,6 +123,11 @@ kubectl rollout status deployment/sound-player
 docker compose build time-service
 kubectl rollout restart deployment/time-service
 kubectl rollout status deployment/time-service
+
+# health-monitor
+docker compose build health-monitor
+kubectl rollout restart deployment/health-monitor
+kubectl rollout status deployment/health-monitor
 ```
 
 ### Docker Compose (without Minikube)
@@ -149,8 +156,8 @@ docker compose up --build
    docker build -f services/market-sentiment/Dockerfile.cpu -t $AR_REPO/market-sentiment:latest services/market-sentiment
    docker push $AR_REPO/market-sentiment:latest
 
-   docker compose build time-service news-ingester market-indices market-signal sound-player
-   for svc in time-service news-ingester market-indices market-signal sound-player
+   docker compose build time-service news-ingester market-indices market-signal sound-player health-monitor
+   for svc in time-service news-ingester market-indices market-signal sound-player health-monitor
        docker tag $svc:local $AR_REPO/$svc:latest
        docker push $AR_REPO/$svc:latest
    end
@@ -161,7 +168,7 @@ docker compose up --build
    ```fish
    gcloud container clusters get-credentials $GKE_CLUSTER --zone=$ZONE
    kubectl apply -k k8s/overlays/gke
-   for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player
+   for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor
        kubectl rollout status deployment/$svc
    end
 
@@ -185,7 +192,7 @@ docker compose up --build
 If running in Minikube, use the helper script (automatically stops and recreates any existing forwards on those ports):
 
 ```fish
-# Forward all 6 HTTP services (8000-8005)
+# Forward all 7 HTTP services (8000-8006)
 ./scripts/port-forward.fish
 
 # Include PostgreSQL (5432), forward a single service, or stop all
@@ -217,8 +224,13 @@ curl -X POST http://localhost:8000/predict-sentiment \
 # Manually trigger an RSS poll
 curl -X POST http://localhost:8001/poll
 
-# Open the Plotly Dash + Web Audio dashboard
+# Open the Plotly Dash + Web Audio dashboard and Health Monitor dashboard
 http://localhost:8004
+http://localhost:8006
+
+# Health Monitor JSON status & /healthz logs
+curl http://localhost:8006/status
+curl http://localhost:8006/logs
 
 # Send a test trigger sound event to sound-player
 curl -X POST http://localhost:8004/triggers \

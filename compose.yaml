@@ -109,5 +109,28 @@ services:
       REPLAY_INTERVAL_SECONDS: "${REPLAY_INTERVAL_SECONDS:-15}"
       STEP_SECONDS: "300"
 
+  health-monitor:
+    image: health-monitor:local
+    build:
+      context: ./services/health-monitor
+    ports:
+      - "8006:8006"
+    environment:
+      POLL_INTERVAL_SECONDS: "10"
+      HEALTH_TARGETS: >-
+        time-service=http://time-service:8005/healthz,
+        market-sentiment=http://market-sentiment:8000/healthz,
+        news-ingester=http://news-ingester:8001/healthz,
+        market-indices=http://market-indices:8002/healthz,
+        market-signal=http://market-signal:8003/healthz,
+        sound-player=http://sound-player:8004/healthz
+    depends_on:
+      - time-service
+      - market-sentiment
+      - news-ingester
+      - market-indices
+      - market-signal
+      - sound-player
+
 volumes:
   postgres-data:
