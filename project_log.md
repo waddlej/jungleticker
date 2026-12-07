@@ -31,10 +31,13 @@
 - Trimmed Docker images (dropped `accelerate`, `bitsandbytes`, `triton`, headers, static libs, `__pycache__`) and halved K8s CPU/RAM requests (`900m`/`2688Mi` -> `450m`/`1856Mi`).
 - Updated `README.md` TODOs; removed unused `src/jungleticker/`.
 - Converted root `pyproject.toml` + `uv.lock` into a `uv` workspace (`services/*`) and synced `.venv`.
-- Added PostgreSQL (`postgres:17-alpine` + PVC) for persistent live/historical logging, download-once caching, and `5m` intraday bar replay (dropped Redpanda/`confluent-kafka`).
+- Added PostgreSQL (`postgres:18-trixie` + PVC, matching Cloud SQL default) for persistent live/historical logging, download-once caching, and `5m` intraday bar replay (dropped Redpanda/`confluent-kafka`).
 - Added auto-download on cache miss in `REPLAY_MODE=true` for `market-indices` and `news-ingester`.
 - Added `scripts/port-forward.fish` to refresh Minikube port-forwards cleanly.
-- Fixed `sound-player` graph line thickness (`mode="lines"`) and ordered `PROFILE_BANDS` top-down (`sunny_canopy` -> `monsoon_storm`).
+- Fixed `sound-player` graph line thickness (`mode="lines"`), ordered `PROFILE_BANDS` top-down (`sunny_canopy` -> `monsoon_storm`), and added active mode/date badge.
+- Added runtime `POST /mode` switching (`live` and `replay` only; removed `historical` mode) with `scripts/set-mode.fish` and `scripts/gke-set-mode.fish`.
+- Switched `market-sentiment` GPU `Dockerfile` to `pytorch/pytorch:2.15.0-cuda13.2-cudnn9-runtime` (`--system-site-packages` venv); added CPU-only `Dockerfile.cpu` and stripped GPU from `k8s/overlays/gke/` for GCP Free Trial.
+- Added `scripts/gke_env.fish.example` (gitignored `scripts/gke_env.fish`) for GCP variables.
 
 ## References
 - Crossfade / Web Audio API: https://webaudioapi.com/

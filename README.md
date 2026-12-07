@@ -25,7 +25,7 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 | Service                | Directory                    |  Port  | Compute | Purpose                                                                                                                                                                                                                                                  |
 | :--------------------- | :--------------------------- | :----: | :-----: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`postgres`**         | *(pre-built image)*          | `5432` |   CPU   | PostgreSQL 18 archive storing live and historical intraday `5m` index bars and headlines so each day is downloaded once and replayed offline (Cloud SQL default version on GKE).                                                                         |
-| **`market-sentiment`** | `services/market-sentiment/` | `8000` |   GPU   | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`).                                                                                                                                                    |
+| **`market-sentiment`** | `services/market-sentiment/` | `8000` | GPU (local) / CPU (GKE) | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`). |
 | **`news-ingester`**    | `services/news-ingester/`    | `8001` |   CPU   | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                     |
 | **`market-indices`**   | `services/market-indices/`   | `8002` |   CPU   | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
 | **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing and hysteresis into a single market signal and background soundscape profile (`GET /signal`, `GET /profiles`, `POST /poll`, `GET /healthz`).                                         |
@@ -126,28 +126,40 @@ docker compose up --build
 
 ### Google Cloud (GKE)
 
-1. Build and push all images to Google Artifact Registry:
+1. Set up your local GKE environment variables (gitignored):
 
    ```fish
-   docker compose build
-   for svc in market-sentiment news-ingester market-indices market-signal sound-player
-       docker tag $svc:local REGION-docker.pkg.dev/PROJECT_ID/jungleticker/$svc:latest
-       docker push REGION-docker.pkg.dev/PROJECT_ID/jungleticker/$svc:latest
+   cp scripts/gke_env.fish.example scripts/gke_env.fish
+   # Edit scripts/gke_env.fish with your PROJECT_ID and ORG_ID, then:
+   source scripts/gke_env.fish
+   gcloud config set project $PROJECT_ID
+   ```
+
+2. Build and push all images to Google Artifact Registry (`market-sentiment` uses `Dockerfile.cpu` so it runs on standard CPU nodes without GPU quota):
+
+   ```fish
+   minikube docker-env --unset --shell fish | source
+   docker build -f services/market-sentiment/Dockerfile.cpu -t $AR_REPO/market-sentiment:latest services/market-sentiment
+   docker push $AR_REPO/market-sentiment:latest
+
+   docker compose build news-ingester market-indices market-signal sound-player
+   for svc in news-ingester market-indices market-signal sound-player
+       docker tag $svc:local $AR_REPO/$svc:latest
+       docker push $AR_REPO/$svc:latest
    end
    ```
 
-2. Update `REGION` and `PROJECT_ID` in `k8s/overlays/gke/kustomization.yaml` (and the GPU accelerator in `k8s/overlays/gke/patch.yaml` if needed).
-
-3. Deploy to your GKE cluster:
+3. Update `REGION` and `PROJECT_ID` in `k8s/overlays/gke/kustomization.yaml` (e.g. `sed -i "s/REGION/$REGION/g; s/PROJECT_ID/$PROJECT_ID/g" k8s/overlays/gke/kustomization.yaml`) and deploy:
 
    ```fish
+   gcloud container clusters get-credentials $GKE_CLUSTER --zone=$ZONE
    kubectl apply -k k8s/overlays/gke
-   kubectl rollout status deployment/postgres
-   kubectl rollout status deployment/market-sentiment
-   kubectl rollout status deployment/news-ingester
-   kubectl rollout status deployment/market-indices
-   kubectl rollout status deployment/market-signal
-   kubectl rollout status deployment/sound-player
+   for svc in postgres market-sentiment news-ingester market-indices market-signal sound-player
+       kubectl rollout status deployment/$svc
+   end
+
+   # Get the public IP for sound-player
+   kubectl get svc sound-player -w
    ```
 
 ## Usage
