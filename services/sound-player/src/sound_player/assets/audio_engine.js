@@ -43,9 +43,16 @@
       const entry = loopNodes[id];
       if (!entry) continue;
       const target = Math.max(0, Math.min(1, Number(weights[id] || 0)));
-      entry.gain.gain.cancelScheduledValues(now);
-      entry.gain.gain.setValueAtTime(entry.gain.gain.value, now);
-      entry.gain.gain.linearRampToValueAtTime(target, now + 1.5);
+      if (entry.lastTarget !== undefined && Math.abs(target - entry.lastTarget) < 0.0001) {
+        continue;
+      }
+      entry.lastTarget = target;
+      if (typeof entry.gain.gain.cancelAndHoldAtTime === "function") {
+        entry.gain.gain.cancelAndHoldAtTime(now);
+      } else {
+        entry.gain.gain.cancelScheduledValues(now);
+      }
+      entry.gain.gain.setTargetAtTime(target, now, 0.35);
     }
   }
 
@@ -74,7 +81,7 @@
       source.loop = true;
       source.connect(trackGain);
       source.start();
-      loopNodes[profileId] = { source, gain: trackGain };
+      loopNodes[profileId] = { source, gain: trackGain, lastTarget: 0 };
     } catch (err) {
       console.warn(`Failed to load loop ${profileId} from ${url}:`, err);
     }
