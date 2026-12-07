@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,9 +10,20 @@ from sound_player.hub import EventHub
 from sound_player.mixer import PROFILE_BANDS
 
 
+def _format_utc_time(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw).astimezone(UTC)
+        return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+    except ValueError:
+        return raw
+
+
 def _build_sentiment_figure(
     signal_history: list[dict[str, Any]],
     trigger_history: list[dict[str, Any]],
+    is_replay: bool = False,
 ) -> go.Figure:
     fig = go.Figure()
 
@@ -27,7 +39,12 @@ def _build_sentiment_figure(
         )
 
     if signal_history:
-        xs = [pt["timestamp"] for pt in signal_history]
+        xs = [
+            (pt.get("simulated_time") or pt["timestamp"])
+            if is_replay
+            else pt["timestamp"]
+            for pt in signal_history
+        ]
         smoothed = [pt["smoothed_signal"] for pt in signal_history]
         raw = [pt["raw_signal"] for pt in signal_history]
 
@@ -88,7 +105,7 @@ def _build_sentiment_figure(
         margin={"l": 48, "r": 20, "t": 20, "b": 40},
         height=380,
         yaxis={"range": [-1.05, 1.05], "title": "Market Signal", "zeroline": True},
-        xaxis={"title": "Time (UTC)"},
+        xaxis={"title": "Simulated Time (UTC)" if is_replay else "Time (UTC)"},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0},
         uirevision="sentiment-graph",
     )
@@ -320,19 +337,31 @@ def create_dash_app(hub: EventHub) -> Dash:
 
         data_mode = current.get("data_mode")
         data_date = current.get("data_date")
-        if data_mode:
-            mode_label = f"{str(data_mode).upper()} • {data_date or 'today'}"
-            mode_class = (
-                "mode-pill mono replay"
-                if data_mode == "replay"
-                else "mode-pill mono live"
+        simulated_time = current.get("simulated_time")
+        time_scale = current.get("time_scale")
+        is_replay = data_mode == "replay"
+        if is_replay:
+            sim_fmt = _format_utc_time(simulated_time) or (data_date or "today")
+            scale_suffix = (
+                f" ({time_scale:g}x)"
+                if isinstance(time_scale, (int, float)) and time_scale > 0
+                else " (PAUSED)"
+                if time_scale == 0
+                else ""
             )
+            mode_label = f"REPLAY • {sim_fmt}{scale_suffix}"
+            mode_class = "mode-pill mono replay"
+        elif data_mode:
+            mode_label = f"{str(data_mode).upper()} • {data_date or 'today'}"
+            mode_class = "mode-pill mono live"
         else:
             mode_label = "Waiting for data..."
             mode_class = "mode-pill mono"
 
         return (
-            _build_sentiment_figure(snap["signal_history"], snap["trigger_history"]),
+            _build_sentiment_figure(
+                snap["signal_history"], snap["trigger_history"], is_replay=is_replay
+            ),
             _build_trigger_rows(snap["trigger_history"]),
             profile_label,
             readout,

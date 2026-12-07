@@ -27,6 +27,7 @@ class EventHub:
         self._trigger_history: deque[dict[str, Any]] = deque(maxlen=max_trigger_history)
         self._current_signal: dict[str, Any] | None = None
         self._current_profile: dict[str, Any] | None = None
+        self._last_session_key: tuple[Any, Any, Any] | None = None
         self._blend_weights: dict[str, float] = compute_blend_weights(None)
         self._last_trigger_monotonic: dict[str, float] = {}
         self._default_cooldown = default_cooldown_seconds
@@ -51,9 +52,25 @@ class EventHub:
         smoothed = payload.get("smoothed_signal")
         raw = payload.get("raw_signal")
         timestamp = payload.get("updated_at") or datetime.now(UTC).isoformat()
+        data_mode = payload.get("data_mode")
+        data_date = payload.get("data_date")
+        simulated_time = payload.get("simulated_time")
+        replay_cycle = payload.get("replay_cycle")
+        time_scale = payload.get("time_scale")
         blend = compute_blend_weights(smoothed)
 
         with self._lock:
+            session_key = (data_mode, data_date, replay_cycle)
+            if (
+                self._last_session_key is not None
+                and session_key != self._last_session_key
+                and data_mode is not None
+            ):
+                self._signal_history.clear()
+                self._current_profile = None
+            if data_mode is not None:
+                self._last_session_key = session_key
+
             sound_profile = select_sound_profile(
                 smoothed,
                 current_profile=self._current_profile,
@@ -63,12 +80,15 @@ class EventHub:
 
             point = {
                 "timestamp": timestamp,
+                "simulated_time": simulated_time,
+                "replay_cycle": replay_cycle,
+                "time_scale": time_scale,
                 "raw_signal": raw,
                 "smoothed_signal": smoothed,
                 "sound_profile": sound_profile,
                 "components": payload.get("components") or {},
-                "data_mode": payload.get("data_mode"),
-                "data_date": payload.get("data_date"),
+                "data_mode": data_mode,
+                "data_date": data_date,
                 "blend_weights": blend,
             }
 

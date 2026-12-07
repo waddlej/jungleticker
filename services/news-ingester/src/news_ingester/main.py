@@ -4,6 +4,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 
 import httpx
@@ -261,6 +262,56 @@ async def replay_records(
     }
 
 
+def _parse_timestamp(raw: str | None) -> datetime | None:
+    if not raw or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    try:
+        dt = datetime.fromisoformat(cleaned)
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(cleaned)
+        except (TypeError, ValueError):
+            return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _schedule_replay_items(
+    records: list[dict[str, Any]],
+) -> list[tuple[datetime, NewsItem]]:
+    epoch_start = datetime.min.replace(tzinfo=UTC)
+    scheduled: list[tuple[datetime, NewsItem]] = []
+    for record in records:
+        for raw in record.get("items") or []:
+            item = NewsItem(
+                id=raw.get("id", ""),
+                source=raw.get("source", "replay"),
+                title=raw.get("title", ""),
+                link=raw.get("link", ""),
+                published=raw.get("published", ""),
+            )
+            if not item.title:
+                continue
+            item_ts = _parse_timestamp(item.published) or epoch_start
+            scheduled.append((item_ts, item))
+    scheduled.sort(key=lambda pair: pair[0])
+    return scheduled
+
+
+async def _fetch_clock(client: httpx.AsyncClient) -> dict[str, Any] | None:
+    try:
+        response = await client.get(settings.time_service_url)
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.debug(
+            "Unable to fetch clock from %s: %s", settings.time_service_url, exc
+        )
+        return None
+
+
 async def _poll_loop(
     client: httpx.AsyncClient,
     stop_event: asyncio.Event,
@@ -268,109 +319,188 @@ async def _poll_loop(
 ) -> None:
     last_version = -1
     auto_fetched_dates: set[str] = set()
+    cached_date: str | None = None
+    scheduled: list[tuple[datetime, NewsItem]] = []
+    current_cycle: int | None = None
+    last_sim_time: datetime | None = None
+    sent_indices: set[int] = set()
+    last_live_poll_mono: float | None = None
 
     while not stop_event.is_set():
         wake_event.clear()
         version = state.mode_version
         if version != last_version:
             auto_fetched_dates.clear()
+            cached_date = None
+            scheduled = []
+            current_cycle = None
+            last_sim_time = None
+            sent_indices.clear()
+            last_live_poll_mono = None
             last_version = version
+
+        clock_data = await _fetch_clock(client)
+        if clock_data is not None:
+            clock_mode = clock_data.get("mode") or "live"
+            clock_date = clock_data.get("historical_date")
+            if clock_mode != state.mode or clock_date != state.active_historical_date:
+                state.mode = clock_mode
+                state.active_historical_date = (
+                    None if clock_mode == "live" else clock_date
+                )
+                cached_date = None
+                scheduled = []
+                current_cycle = None
+                last_sim_time = None
+                sent_indices.clear()
+                last_live_poll_mono = None
+            if clock_data.get("replay_interval_seconds") is not None:
+                state.replay_interval_seconds = float(
+                    clock_data["replay_interval_seconds"]
+                )
+
         mode = state.mode
         target_date = state.active_historical_date
 
         if mode == "replay":
-            records = (
-                await asyncio.to_thread(
-                    load_day_batch,
-                    settings.database_url,
-                    target_date,
+            if cached_date != target_date or not scheduled:
+                records = (
+                    await asyncio.to_thread(
+                        load_day_batch,
+                        settings.database_url,
+                        target_date,
+                    )
+                    if settings.database_url
+                    else []
                 )
-                if settings.database_url
-                else []
-            )
-            if not records and target_date and target_date not in auto_fetched_dates:
-                logger.info(
-                    "Date %s not found in PostgreSQL; downloading once for replay...",
-                    target_date,
-                )
-                try:
-                    target_day = parse_iso_date(target_date)
-                    feed_url = build_historical_feed_url(
-                        settings.historical_news_query, target_day
+                if (
+                    not records
+                    and target_date
+                    and target_date not in auto_fetched_dates
+                ):
+                    logger.info(
+                        "Date %s not found in PostgreSQL; downloading once for replay...",
+                        target_date,
                     )
-                    fetched = await fetch_feed(
-                        client, feed_url, settings.max_items_per_feed
-                    )
-                    if fetched:
-                        if settings.database_url:
-                            await asyncio.to_thread(
-                                save_items,
-                                settings.database_url,
-                                target_date,
-                                fetched,
-                            )
-                            records = await asyncio.to_thread(
-                                load_day_batch,
-                                settings.database_url,
-                                target_date,
-                            )
-                        if not records:
-                            records = [
-                                {
-                                    "recorded_at": datetime.now(UTC).isoformat(),
-                                    "mode": "historical",
-                                    "historical_date": target_date,
-                                    "items": [asdict(item) for item in fetched],
-                                }
-                            ]
-                        auto_fetched_dates.add(target_date)
-                except Exception:
-                    logger.exception(
-                        "Failed to auto-download %s for replay", target_date
-                    )
+                    try:
+                        target_day = parse_iso_date(target_date)
+                        feed_url = build_historical_feed_url(
+                            settings.historical_news_query, target_day
+                        )
+                        fetched = await fetch_feed(
+                            client, feed_url, settings.max_items_per_feed
+                        )
+                        if fetched:
+                            if settings.database_url:
+                                await asyncio.to_thread(
+                                    save_items,
+                                    settings.database_url,
+                                    target_date,
+                                    fetched,
+                                )
+                                records = await asyncio.to_thread(
+                                    load_day_batch,
+                                    settings.database_url,
+                                    target_date,
+                                )
+                            if not records:
+                                records = [
+                                    {
+                                        "recorded_at": datetime.now(UTC).isoformat(),
+                                        "mode": "historical",
+                                        "historical_date": target_date,
+                                        "items": [asdict(item) for item in fetched],
+                                    }
+                                ]
+                            auto_fetched_dates.add(target_date)
+                    except Exception:
+                        logger.exception(
+                            "Failed to auto-download %s for replay", target_date
+                        )
 
-            if not records:
-                logger.warning(
-                    "No replay records found in PostgreSQL for date=%s; waiting...",
-                    target_date,
-                )
-                await _wait_interruptible(
-                    stop_event, wake_event, state.replay_interval_seconds
-                )
+                if not records:
+                    logger.warning(
+                        "No replay records found in PostgreSQL for date=%s; waiting...",
+                        target_date,
+                    )
+                    await _wait_interruptible(
+                        stop_event, wake_event, min(5.0, state.replay_interval_seconds)
+                    )
+                    continue
+
+                scheduled = _schedule_replay_items(records)
+                cached_date = target_date
+                current_cycle = None
+                last_sim_time = None
+                sent_indices.clear()
+
+            sim_time = (
+                _parse_timestamp(clock_data.get("simulated_time"))
+                if clock_data and clock_data.get("mode") == "replay"
+                else None
+            )
+            replay_cycle = (
+                int(clock_data["replay_cycle"])
+                if clock_data and clock_data.get("replay_cycle") is not None
+                else None
+            )
+            poll_step = max(0.5, min(2.0, state.replay_interval_seconds))
+            if sim_time is None:
+                await _wait_interruptible(stop_event, wake_event, poll_step)
                 continue
 
-            for record in records:
+            is_new_cycle = (
+                current_cycle is None
+                or replay_cycle != current_cycle
+                or (last_sim_time is not None and sim_time < last_sim_time)
+            )
+            if is_new_cycle:
+                current_cycle = replay_cycle
+                sent_indices.clear()
+                state.replayed_batches += 1
+                logger.info(
+                    "Synced news replay cycle=%s date=%s (sim_time=%s, items=%d)",
+                    current_cycle,
+                    target_date,
+                    sim_time.isoformat(),
+                    len(scheduled),
+                )
+            last_sim_time = sim_time
+
+            for idx, (item_ts, item) in enumerate(scheduled):
                 if stop_event.is_set() or state.mode_version != version:
                     break
+                if idx in sent_indices or item_ts > sim_time:
+                    continue
                 async with state.poll_lock:
-                    await _send_recorded_batch(
-                        client,
-                        record,
-                        item_delay_seconds=state.replay_interval_seconds,
-                        stop_event=stop_event,
-                        wake_event=wake_event,
-                        mode_version=version,
-                    )
-                if await _wait_interruptible(
-                    stop_event, wake_event, state.replay_interval_seconds
-                ):
-                    break
+                    if await send_to_sentiment(client, item):
+                        state.sent_count += 1
+                        state.last_poll_at = datetime.now(UTC).isoformat()
+                        logger.info(
+                            "Replay sent (cycle=%s sim_time=%s pub=%s) | %s",
+                            current_cycle,
+                            sim_time.isoformat(),
+                            item.published or "n/a",
+                            item.title,
+                        )
+                sent_indices.add(idx)
 
-            if (
-                not settings.replay_loop
-                and not stop_event.is_set()
-                and state.mode_version == version
-            ):
-                await _wait_interruptible(stop_event, wake_event, 3600.0)
+            await _wait_interruptible(stop_event, wake_event, poll_step)
             continue
 
-        try:
-            await poll_once(client)
-        except Exception:
-            logger.exception("Unexpected error during RSS poll cycle")
+        now_mono = asyncio.get_running_loop().time()
+        if (
+            last_live_poll_mono is None
+            or (now_mono - last_live_poll_mono) >= settings.poll_interval_seconds
+        ):
+            try:
+                await poll_once(client)
+            except Exception:
+                logger.exception("Unexpected error during RSS poll cycle")
+            last_live_poll_mono = asyncio.get_running_loop().time()
 
         await _wait_interruptible(
-            stop_event, wake_event, settings.poll_interval_seconds
+            stop_event, wake_event, min(5.0, float(settings.poll_interval_seconds))
         )
 
 

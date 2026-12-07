@@ -30,6 +30,7 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 | **`market-indices`**   | `services/market-indices/`   | `8002` |   CPU   | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
 | **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing into a single normalized market signal (`GET /signal`, `POST /poll`, `GET /healthz`).                                                                                                |
 | **`sound-player`**     | `services/sound-player/`     | `8004` |   CPU   | FastAPI + Plotly Dash dashboard and Web Audio API mixer that maps `market-signal` with hysteresis to background jungle soundscape profiles, blends loops, plots sentiment history, and logs/plays triggered events (`GET /`, `GET /profiles`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`). |
+| **`time-service`**     | `services/time-service/`     | `8005` |   CPU   | Shared simulation clock and live/replay mode control plane that synchronizes `market-indices`, `news-ingester`, and `market-signal` (`GET /time`, `GET/POST /mode`, `POST /pause`, `POST /resume`, `GET /healthz`). |
 
 ### Background Soundscape Profiles
 

@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: time-service
+  labels:
+    app: time-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: time-service
+  template:
+    metadata:
+      labels:
+        app: time-service
+    spec:
+      containers:
+        - name: time-service
+          image: time-service:latest
+          ports:
+            - name: http
+              containerPort: 8005
+          env:
+            - name: DAY_START_UTC
+              value: "08:00"
+            - name: DAY_END_UTC
+              value: "21:15"
+            - name: STEP_SECONDS
+              value: "300"
+            - name: REPLAY_INTERVAL_SECONDS
+              value: "15"
+            - name: REPLAY_LOOP
+              value: "true"
+          resources:
+            requests:
+              cpu: "25m"
+              memory: "64Mi"
+            limits:
+              cpu: "150m"
+              memory: "128Mi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5

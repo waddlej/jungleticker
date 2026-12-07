@@ -10,6 +10,7 @@ dependencies = [
     "market-signal",
     "news-ingester",
     "sound-player",
+    "time-service",
 ]
 
 [tool.uv.workspace]
@@ -21,3 +22,4 @@ market-sentiment = { workspace = true }
 market-signal = { workspace = true }
 news-ingester = { workspace = true }
 sound-player = { workspace = true }
+time-service = { workspace = true }

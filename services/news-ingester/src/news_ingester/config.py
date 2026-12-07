@@ -37,6 +37,11 @@ class Settings:
             "SENTIMENT_URL", "http://market-sentiment/predict-sentiment"
         )
     )
+    time_service_url: str = field(
+        default_factory=lambda: os.getenv(
+            "TIME_SERVICE_URL", "http://time-service/time"
+        )
+    )
     rss_feeds: list[str] = field(
         default_factory=lambda: _parse_feeds(os.getenv("RSS_FEEDS"))
     )

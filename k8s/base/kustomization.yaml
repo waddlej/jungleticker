@@ -15,3 +15,5 @@ resources:
   - market-signal-service.yaml
   - sound-player-deployment.yaml
   - sound-player-service.yaml
+  - time-service-deployment.yaml
+  - time-service-service.yaml

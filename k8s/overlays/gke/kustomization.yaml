@@ -21,6 +21,9 @@ images:
   - name: sound-player
     newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/sound-player
     newTag: latest
+  - name: time-service
+    newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/time-service
+    newTag: latest
 
 patches:
   - path: patch.yaml

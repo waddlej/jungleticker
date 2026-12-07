@@ -39,6 +39,11 @@ class Settings:
     http_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("HTTP_TIMEOUT_SECONDS", "15.0"))
     )
+    time_service_url: str = field(
+        default_factory=lambda: os.getenv(
+            "TIME_SERVICE_URL", "http://time-service/time"
+        )
+    )
     historical_date: str | None = field(
         default_factory=lambda: _clean_optional(os.getenv("HISTORICAL_DATE"))
     )

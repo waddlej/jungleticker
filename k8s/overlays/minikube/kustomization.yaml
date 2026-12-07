@@ -20,6 +20,9 @@ images:
   - name: sound-player
     newName: sound-player
     newTag: local
+  - name: time-service
+    newName: time-service
+    newTag: local
 
 patches:
   - path: patch.yaml

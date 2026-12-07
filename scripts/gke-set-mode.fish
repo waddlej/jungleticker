@@ -1,24 +1,32 @@
 #!/usr/bin/env fish
-# Switch market-indices and news-ingester between live and replay modes on GKE
-# without leaving background port-forwards open or colliding with local ports 8001/8002.
+# Control JungleTicker's shared time-service on GKE
+# without leaving background port-forwards open or colliding with local port 8005.
 #
 # Usage:
 #   ./scripts/gke-set-mode.fish live
 #   ./scripts/gke-set-mode.fish replay 2026-11-23 [interval_seconds]
+#   ./scripts/gke-set-mode.fish pause
+#   ./scripts/gke-set-mode.fish resume
 #   ./scripts/gke-set-mode.fish status
 
 if test (count $argv) -lt 1
-    echo "Usage: ./scripts/gke-set-mode.fish <live | replay <YYYY-MM-DD> [interval_sec] | status>" >&2
+    echo "Usage: ./scripts/gke-set-mode.fish <live | replay <YYYY-MM-DD> [interval_sec] | pause | resume | status>" >&2
     exit 1
 end
 
 set -l cmd $argv[1]
 set -l payload ""
-set -l is_status false
+set -l method POST
+set -l endpoint /mode
 
 switch $cmd
     case status
-        set is_status true
+        set method GET
+        set endpoint /time
+    case pause
+        set endpoint /pause
+    case resume
+        set endpoint /resume
     case live
         set payload '{"mode":"live"}'
     case replay
@@ -26,46 +34,39 @@ switch $cmd
             echo "Error: replay mode requires YYYY-MM-DD" >&2
             exit 1
         end
-        set -l interval 5
+        set -l interval 15
         if test (count $argv) -ge 3
             set interval $argv[3]
         end
         set payload "{\"mode\":\"replay\",\"historical_date\":\"$argv[2]\",\"replay_interval_seconds\":$interval}"
     case '*'
-        echo "Unknown mode: $cmd (expected live, replay, or status)" >&2
+        echo "Unknown command: $cmd (expected live, replay, pause, resume, or status)" >&2
         exit 1
 end
 
-# Use dedicated high ports so we don't collide with existing 8001/8002 forwards
-set -l idx_port 18002
-set -l news_port 18001
-
-kubectl port-forward svc/market-indices "$idx_port:80" >/tmp/jungleticker-gke-pf-indices.log 2>&1 &
-set -l pf_idx_pid $last_pid
-
-kubectl port-forward svc/news-ingester "$news_port:80" >/tmp/jungleticker-gke-pf-news.log 2>&1 &
-set -l pf_news_pid $last_pid
+set -l time_port 18005
+kubectl port-forward svc/time-service "$time_port:80" >/tmp/jungleticker-gke-pf-time.log 2>&1 &
+set -l pf_pid $last_pid
 
 function _cleanup_pf --no-scope-shadowing
-    kill $pf_idx_pid $pf_news_pid 2>/dev/null
+    kill $pf_pid 2>/dev/null
 end
 
 trap _cleanup_pf EXIT
 
-# Wait briefly for both port-forwards to accept connections
 for i in (seq 1 20)
-    if lsof -ti tcp:$idx_port -sTCP:LISTEN >/dev/null 2>&1; and lsof -ti tcp:$news_port -sTCP:LISTEN >/dev/null 2>&1
+    if lsof -ti tcp:$time_port -sTCP:LISTEN >/dev/null 2>&1
         break
     end
     sleep 0.25
 end
 
-if test "$is_status" = true
-    echo "market-indices: "(curl -s "http://localhost:$idx_port/mode")
-    echo "news-ingester:  "(curl -s "http://localhost:$news_port/mode")
+if test "$method" = GET
+    echo "time-service: "(curl -s "http://localhost:$time_port$endpoint")
+else if test -n "$payload"
+    echo "time-service: "(curl -s -X POST "http://localhost:$time_port$endpoint" -H "Content-Type: application/json" -d $payload)
 else
-    echo "market-indices: "(curl -s -X POST "http://localhost:$idx_port/mode" -H "Content-Type: application/json" -d $payload)
-    echo "news-ingester:  "(curl -s -X POST "http://localhost:$news_port/mode" -H "Content-Type: application/json" -d $payload)
+    echo "time-service: "(curl -s -X POST "http://localhost:$time_port$endpoint")
 end
 
 _cleanup_pf

@@ -14,6 +14,11 @@ class Settings:
             "INDICES_URL", "http://market-indices/indices"
         )
     )
+    time_service_url: str = field(
+        default_factory=lambda: os.getenv(
+            "TIME_SERVICE_URL", "http://time-service/time"
+        )
+    )
     poll_interval_seconds: int = field(
         default_factory=lambda: int(os.getenv("POLL_INTERVAL_SECONDS", "15"))
     )
@@ -37,6 +42,11 @@ class Settings:
     )
     ema_alpha: float = field(
         default_factory=lambda: float(os.getenv("EMA_ALPHA", "0.30"))
+    )
+    weight_decay_half_life_seconds: float = field(
+        default_factory=lambda: float(
+            os.getenv("WEIGHT_DECAY_HALF_LIFE_SECONDS", "1800.0")
+        )
     )
 
 

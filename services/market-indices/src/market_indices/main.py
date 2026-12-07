@@ -48,6 +48,9 @@ class IndicesState:
         self.mode_version: int = 0
         self.wake_event: asyncio.Event | None = None
         self.replayed_batches: int = 0
+        self.simulated_time: str | None = None
+        self.replay_cycle: int = 0
+        self.time_scale: float = 1.0
         self.poll_lock = asyncio.Lock()
 
 
@@ -268,6 +271,30 @@ async def replay_records(
     }
 
 
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+async def _fetch_clock(client: httpx.AsyncClient) -> dict[str, Any] | None:
+    try:
+        response = await client.get(settings.time_service_url)
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.debug(
+            "Unable to reach time-service at %s: %s", settings.time_service_url, exc
+        )
+        return None
+
+
 async def _poll_loop(
     client: httpx.AsyncClient,
     stop_event: asyncio.Event,
@@ -275,66 +302,175 @@ async def _poll_loop(
 ) -> None:
     last_version = -1
     auto_fetched_dates: set[str] = set()
+    cached_date: str | None = None
+    cached_records: list[tuple[datetime, dict[str, Any]]] = []
+    synced_cycle: int | None = None
+    last_sim_time: datetime | None = None
+    applied_idx = 0
+    last_live_poll_mono: float | None = None
 
     while not stop_event.is_set():
         wake_event.clear()
         version = state.mode_version
         if version != last_version:
             auto_fetched_dates.clear()
+            cached_date = None
+            cached_records = []
+            synced_cycle = None
+            last_sim_time = None
+            applied_idx = 0
+            last_live_poll_mono = None
             last_version = version
+
+        clock_data = await _fetch_clock(client)
+        if clock_data is not None:
+            clock_mode = clock_data.get("mode") or "live"
+            clock_date = clock_data.get("historical_date")
+            if clock_mode != state.mode or clock_date != state.active_historical_date:
+                state.mode = clock_mode
+                state.active_historical_date = (
+                    None if clock_mode == "live" else clock_date
+                )
+                cached_date = None
+                cached_records = []
+                synced_cycle = None
+                last_sim_time = None
+                applied_idx = 0
+                last_live_poll_mono = None
+            if clock_data.get("replay_interval_seconds") is not None:
+                state.replay_interval_seconds = float(
+                    clock_data["replay_interval_seconds"]
+                )
+            if clock_data.get("time_scale") is not None:
+                state.time_scale = float(clock_data["time_scale"])
+            state.simulated_time = (
+                clock_data.get("simulated_time") if clock_mode == "replay" else None
+            )
+            state.replay_cycle = (
+                int(clock_data.get("replay_cycle") or 0)
+                if clock_mode == "replay"
+                else 0
+            )
+
         mode = state.mode
         target_date = state.active_historical_date
 
         if mode == "replay":
-            records = (
-                await asyncio.to_thread(
-                    load_day_batches,
-                    settings.database_url,
-                    target_date,
-                )
-                if settings.database_url
-                else []
-            )
-            if not records and target_date and target_date not in auto_fetched_dates:
-                logger.info(
-                    "Date %s not found in PostgreSQL; downloading once for replay...",
-                    target_date,
-                )
-                try:
-                    records, _ = await _fetch_or_load_historical(
-                        client,
+            if cached_date != target_date or not cached_records:
+                raw_records = (
+                    await asyncio.to_thread(
+                        load_day_batches,
+                        settings.database_url,
                         target_date,
-                        interval=settings.historical_interval,
                     )
-                    if records:
-                        auto_fetched_dates.add(target_date)
-                except Exception:
-                    logger.exception(
-                        "Failed to auto-download %s for replay", target_date
+                    if settings.database_url
+                    else []
+                )
+                if (
+                    not raw_records
+                    and target_date
+                    and target_date not in auto_fetched_dates
+                ):
+                    logger.info(
+                        "Date %s not found in PostgreSQL; downloading once for replay...",
+                        target_date,
                     )
+                    try:
+                        raw_records, _ = await _fetch_or_load_historical(
+                            client,
+                            target_date,
+                            interval=settings.historical_interval,
+                        )
+                        if raw_records:
+                            auto_fetched_dates.add(target_date)
+                    except Exception:
+                        logger.exception(
+                            "Failed to auto-download %s for replay", target_date
+                        )
 
-            if not records:
-                logger.warning(
-                    "No replay records found in PostgreSQL for date=%s; waiting...",
-                    target_date,
+                if not raw_records:
+                    logger.warning(
+                        "No replay records found in PostgreSQL for date=%s; waiting...",
+                        target_date,
+                    )
+                    await _wait_interruptible(
+                        stop_event, wake_event, min(5.0, state.replay_interval_seconds)
+                    )
+                    continue
+
+                epoch_start = datetime.min.replace(tzinfo=UTC)
+                cached_records = [
+                    (_parse_iso_utc(rec.get("recorded_at")) or epoch_start, rec)
+                    for rec in raw_records
+                ]
+                cached_date = target_date
+                synced_cycle = None
+                last_sim_time = None
+                applied_idx = 0
+
+            sim_time = _parse_iso_utc(state.simulated_time) if clock_data else None
+            if sim_time is not None:
+                # Synchronized replay driven by time-service
+                is_new_cycle = (
+                    synced_cycle is None
+                    or state.replay_cycle != synced_cycle
+                    or (last_sim_time is not None and sim_time < last_sim_time)
                 )
-                await _wait_interruptible(
-                    stop_event, wake_event, state.replay_interval_seconds
-                )
+                if is_new_cycle:
+                    async with state.poll_lock:
+                        state.quotes.clear()
+                    synced_cycle = state.replay_cycle
+                    applied_idx = 0
+                    logger.info(
+                        "Synced index replay cycle=%d date=%s (sim_time=%s, ticks=%d)",
+                        synced_cycle,
+                        target_date,
+                        sim_time.isoformat(),
+                        len(cached_records),
+                    )
+                last_sim_time = sim_time
+
+                while applied_idx < len(cached_records):
+                    rec_ts, record = cached_records[applied_idx]
+                    if rec_ts > sim_time:
+                        break
+                    async with state.poll_lock:
+                        applied = _apply_quote_dicts(record.get("quotes") or [])
+                        state.replayed_batches += 1
+                        logger.info(
+                            "Replay cycle=%d tick %d/%d applied %d quotes (ts=%s)",
+                            synced_cycle,
+                            applied_idx + 1,
+                            len(cached_records),
+                            len(applied),
+                            record.get("recorded_at"),
+                        )
+                    applied_idx += 1
+
+                poll_step = max(0.5, min(2.0, state.replay_interval_seconds))
+                await _wait_interruptible(stop_event, wake_event, poll_step)
                 continue
 
-            for idx, record in enumerate(records):
+            # Fallback local replay if time-service is unreachable
+            async with state.poll_lock:
+                state.replay_cycle += 1
+                state.quotes.clear()
+                state.simulated_time = None
+
+            for idx, (_rec_ts, record) in enumerate(cached_records):
                 if stop_event.is_set() or state.mode_version != version:
                     break
                 async with state.poll_lock:
                     applied = _apply_quote_dicts(record.get("quotes") or [])
+                    state.simulated_time = record.get("recorded_at")
                     state.replayed_batches += 1
                     logger.info(
-                        "Replay tick %d/%d applied %d quotes (ts=%s)",
+                        "Replay cycle=%d tick %d/%d applied %d quotes (ts=%s)",
+                        state.replay_cycle,
                         idx + 1,
-                        len(records),
+                        len(cached_records),
                         len(applied),
-                        record.get("recorded_at"),
+                        state.simulated_time,
                     )
                 if await _wait_interruptible(
                     stop_event, wake_event, state.replay_interval_seconds
@@ -349,13 +485,19 @@ async def _poll_loop(
                 await _wait_interruptible(stop_event, wake_event, 3600.0)
             continue
 
-        try:
-            await poll_once(client)
-        except Exception:
-            logger.exception("Unexpected error during market index poll cycle")
+        now_mono = asyncio.get_running_loop().time()
+        if (
+            last_live_poll_mono is None
+            or (now_mono - last_live_poll_mono) >= settings.poll_interval_seconds
+        ):
+            try:
+                await poll_once(client)
+            except Exception:
+                logger.exception("Unexpected error during market index poll cycle")
+            last_live_poll_mono = asyncio.get_running_loop().time()
 
         await _wait_interruptible(
-            stop_event, wake_event, settings.poll_interval_seconds
+            stop_event, wake_event, min(5.0, float(settings.poll_interval_seconds))
         )
 
 
@@ -406,6 +548,8 @@ def get_mode() -> dict[str, Any]:
         "mode": state.mode,
         "historical_date": state.active_historical_date,
         "replay_interval_seconds": state.replay_interval_seconds,
+        "simulated_time": state.simulated_time,
+        "replay_cycle": state.replay_cycle,
     }
 
 
@@ -424,6 +568,9 @@ def set_mode(payload: ModePayload) -> dict[str, Any]:
     state.active_historical_date = (
         None if payload.mode == "live" else payload.historical_date
     )
+    if payload.mode == "live":
+        state.simulated_time = None
+        state.replay_cycle = 0
     if payload.replay_interval_seconds is not None:
         state.replay_interval_seconds = payload.replay_interval_seconds
     state.mode_version += 1
@@ -439,6 +586,40 @@ def set_mode(payload: ModePayload) -> dict[str, Any]:
     return get_mode()
 
 
+def _interval_to_seconds(interval: str | None) -> float:
+    if not interval:
+        return 300.0
+    raw = interval.strip().lower()
+    if raw.startswith("historical_"):
+        raw = raw.removeprefix("historical_")
+    unit = raw[-1:] if raw else ""
+    try:
+        qty = float(raw[:-1])
+    except ValueError:
+        return 300.0
+    if qty <= 0:
+        return 300.0
+    if unit == "m":
+        return qty * 60.0
+    if unit == "h":
+        return qty * 3600.0
+    if unit == "d":
+        return qty * 23400.0
+    return 300.0
+
+
+def _current_time_scale() -> tuple[float | None, float]:
+    if state.mode != "replay" or state.replay_interval_seconds <= 0:
+        return None, 1.0
+    bar_interval: str | None = None
+    for quote in state.quotes.values():
+        if quote.market_state and quote.market_state.upper().startswith("HISTORICAL_"):
+            bar_interval = quote.market_state
+            break
+    bar_seconds = _interval_to_seconds(bar_interval or settings.historical_interval)
+    return bar_seconds, round(bar_seconds / state.replay_interval_seconds, 4)
+
+
 @app.get("/indices")
 def get_indices() -> dict[str, Any]:
     items = [
@@ -446,9 +627,17 @@ def get_indices() -> dict[str, Any]:
         for sym in settings.index_symbols
         if sym in state.quotes
     ]
+    bar_interval_seconds, time_scale = _current_time_scale()
     return {
         "mode": state.mode,
         "historical_date": state.active_historical_date,
+        "replay_interval_seconds": (
+            state.replay_interval_seconds if state.mode == "replay" else None
+        ),
+        "bar_interval_seconds": bar_interval_seconds,
+        "time_scale": time_scale,
+        "simulated_time": state.simulated_time if state.mode == "replay" else None,
+        "replay_cycle": state.replay_cycle if state.mode == "replay" else 0,
         "count": len(items),
         "last_poll_at": state.last_poll_at,
         "indices": items,
