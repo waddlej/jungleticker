@@ -40,6 +40,13 @@ class Settings:
     max_log_entries: int = field(
         default_factory=lambda: int(os.getenv("MAX_LOG_ENTRIES", "300"))
     )
+    base_path: str = field(
+        default_factory=lambda: (
+            "/" + os.getenv("BASE_PATH", "").strip("/")
+            if os.getenv("BASE_PATH", "").strip("/")
+            else ""
+        )
+    )
 
 
 settings = Settings()

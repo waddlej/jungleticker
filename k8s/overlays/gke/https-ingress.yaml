@@ -1,0 +1,77 @@
+# Google Cloud native HTTPS setup for GKE Ingress + ManagedCertificate.
+# Exposes only sound-player (/) and health-monitor (/health); all other services stay ClusterIP.
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: sound-player-backend
+spec:
+  timeoutSec: 3600
+  healthCheck:
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+    type: HTTP
+    requestPath: /healthz
+    port: 8004
+---
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: health-monitor-backend
+spec:
+  timeoutSec: 60
+  healthCheck:
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+    type: HTTP
+    requestPath: /healthz
+    port: 8006
+---
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: jungleticker-frontend
+spec:
+  redirectToHttps:
+    enabled: true
+    responseCodeName: MOVED_PERMANENTLY_DEFAULT
+---
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: jungleticker-cert
+spec:
+  domains:
+    - DOMAIN
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jungleticker-ingress
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    networking.gke.io/managed-certificates: "jungleticker-cert"
+    networking.gke.io/v1beta1.FrontendConfig: "jungleticker-frontend"
+    # Optional: uncomment if using a reserved global static IP (`gcloud compute addresses create jungleticker-ip --global`)
+    # kubernetes.io/ingress.global-static-ip-name: "jungleticker-ip"
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /health
+            pathType: Prefix
+            backend:
+              service:
+                name: health-monitor
+                port:
+                  number: 80
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sound-player
+                port:
+                  number: 80

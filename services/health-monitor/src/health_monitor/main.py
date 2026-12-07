@@ -7,7 +7,8 @@ from typing import Any
 
 import httpx
 from a2wsgi import WSGIMiddleware
-from fastapi import FastAPI, Query
+from fastapi import APIRouter, FastAPI, Query
+from fastapi.responses import RedirectResponse
 
 from health_monitor.config import settings
 from health_monitor.dashboard import create_dash_app
@@ -119,7 +120,10 @@ def health() -> dict[str, Any]:
     }
 
 
-@app.get("/status")
+api_router = APIRouter(prefix=settings.base_path)
+
+
+@api_router.get("/status")
 def get_status() -> dict[str, Any]:
     snap = store.snapshot()
     return {
@@ -129,7 +133,7 @@ def get_status() -> dict[str, Any]:
     }
 
 
-@app.get("/logs")
+@api_router.get("/logs")
 def get_logs(
     service: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
@@ -141,11 +145,20 @@ def get_logs(
     }
 
 
-@app.post("/poll")
+@api_router.post("/poll")
 async def trigger_poll() -> dict[str, Any]:
     results = await poll_all_once(app.state.http_client)
     return {"count": len(results), "results": results}
 
 
-dash_app = create_dash_app(store, target_names)
-app.mount("/", WSGIMiddleware(dash_app.server))
+app.include_router(api_router)
+
+if settings.base_path:
+
+    @app.get(settings.base_path)
+    def redirect_base_path() -> RedirectResponse:
+        return RedirectResponse(url=f"{settings.base_path}/", status_code=307)
+
+
+dash_app = create_dash_app(store, target_names, base_path=settings.base_path)
+app.mount(settings.base_path or "/", WSGIMiddleware(dash_app.server))

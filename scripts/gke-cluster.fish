@@ -45,10 +45,10 @@ switch $cmd
             --zone=$ZONE \
             --quiet
         gcloud container clusters get-credentials $GKE_CLUSTER --zone=$ZONE
-        for svc in postgres market-sentiment news-ingester market-indices market-signal sound-player
+        for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor
             kubectl rollout status deployment/$svc
         end
-        kubectl get svc sound-player
+        kubectl get ingress jungleticker-ingress
 
     case delete
         echo "Deleting GKE cluster $GKE_CLUSTER ($ZONE)..."
@@ -62,11 +62,15 @@ switch $cmd
             --machine-type=e2-medium
         gcloud container clusters get-credentials $GKE_CLUSTER --zone=$ZONE
         set -l repo_root (dirname $script_dir)
-        kubectl apply -k "$repo_root/k8s/overlays/gke"
-        for svc in postgres market-sentiment news-ingester market-indices market-signal sound-player
+        if test -n "$JUNGLETICKER_DOMAIN"
+            kubectl kustomize "$repo_root/k8s/overlays/gke" | sed "s/DOMAIN/$JUNGLETICKER_DOMAIN/g" | kubectl apply -f -
+        else
+            kubectl apply -k "$repo_root/k8s/overlays/gke"
+        end
+        for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor
             kubectl rollout status deployment/$svc
         end
-        kubectl get svc sound-player
+        kubectl get ingress jungleticker-ingress
 
     case status
         gcloud container clusters list --filter="name=$GKE_CLUSTER"

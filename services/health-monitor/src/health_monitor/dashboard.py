@@ -186,12 +186,15 @@ def _build_log_rows(logs: list[dict[str, Any]]) -> list[html.Tr]:
     return rows
 
 
-def create_dash_app(store: HealthStore, target_names: list[str]) -> Dash:
+def create_dash_app(
+    store: HealthStore, target_names: list[str], base_path: str = ""
+) -> Dash:
     assets_path = Path(__file__).parent / "assets"
+    req_prefix = f"{base_path}/" if base_path else "/"
     dash_app = Dash(
         __name__,
         assets_folder=str(assets_path),
-        requests_pathname_prefix="/",
+        requests_pathname_prefix=req_prefix,
         routes_pathname_prefix="/",
         title="JungleTicker — Health Monitor",
     )

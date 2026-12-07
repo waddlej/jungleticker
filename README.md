@@ -163,18 +163,23 @@ docker compose up --build
    end
    ```
 
-3. Update `REGION` and `PROJECT_ID` in `k8s/overlays/gke/kustomization.yaml` (e.g. `sed -i "s/REGION/$REGION/g; s/PROJECT_ID/$PROJECT_ID/g" k8s/overlays/gke/kustomization.yaml`) and deploy:
+3. Update `REGION` and `PROJECT_ID` in `k8s/overlays/gke/kustomization.yaml` (e.g. `sed -i "s/REGION/$REGION/g; s/PROJECT_ID/$PROJECT_ID/g" k8s/overlays/gke/kustomization.yaml`) and set `JUNGLETICKER_DOMAIN` in `scripts/gke_env.fish`, then deploy (`/` → `sound-player` and `/health/` → `health-monitor`, while all other services remain internal `ClusterIP`):
 
    ```fish
    gcloud container clusters get-credentials $GKE_CLUSTER --zone=$ZONE
-   kubectl apply -k k8s/overlays/gke
+   kubectl kustomize k8s/overlays/gke | sed "s/DOMAIN/$JUNGLETICKER_DOMAIN/g" | kubectl apply -f -
    for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor
        kubectl rollout status deployment/$svc
    end
 
-   # Get the public IP for sound-player
-   kubectl get svc sound-player -w
+   # Get the GKE Ingress external IP (takes ~1-3 min) and point your domain's A record to it
+   kubectl get ingress jungleticker-ingress -w
+
+   # Watch Google ManagedCertificate provisioning (becomes Active ~10-15 min after DNS propagates)
+   kubectl describe managedcertificate jungleticker-cert
    ```
+
+   *(If Google OAuth2 is enabled, set `OAUTH_REDIRECT_URI=https://$JUNGLETICKER_DOMAIN/auth/callback` on `sound-player` and add that URI in Google Cloud Console.)*
 
 4. Pause, restore, or tear down the GKE cluster to control costs:
 
