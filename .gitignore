@@ -21,6 +21,7 @@ env/
 .env.*
 !.env.example
 scripts/gke_env.fish
+client_secret*.json
 *.pem
 *.key
 *.crt

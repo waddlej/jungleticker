@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -8,9 +9,16 @@ from typing import Any
 import httpx
 from a2wsgi import WSGIMiddleware
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    RedirectResponse,
+    StreamingResponse,
+)
 from pydantic import BaseModel, Field
+from starlette.middleware.sessions import SessionMiddleware
 
+from sound_player.auth import router as auth_router
 from sound_player.config import settings
 from sound_player.dashboard import create_dash_app
 from sound_player.hub import EventHub
@@ -85,6 +93,72 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="JungleTicker Sound Player", lifespan=lifespan)
+app.include_router(auth_router)
+
+
+class AuthASGIMiddleware:
+    """Protect UI/API routes with Google OAuth2 session while keeping /healthz and /triggers accessible."""
+
+    def __init__(self, asgi_app: Any) -> None:
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.asgi_app(scope, receive, send)
+            return
+
+        path: str = scope.get("path", "/")
+        method: str = scope.get("method", "GET")
+
+        if path == "/healthz" or path.startswith("/auth/"):
+            await self.asgi_app(scope, receive, send)
+            return
+
+        if path == "/triggers" and method == "POST":
+            if settings.trigger_api_key:
+                headers = {
+                    k.decode("latin-1").lower(): v.decode("latin-1")
+                    for k, v in scope.get("headers", [])
+                }
+                provided = headers.get("x-api-key", "")
+                if not hmac.compare_digest(provided, settings.trigger_api_key):
+                    resp = JSONResponse({"detail": "Invalid API key"}, status_code=401)
+                    await resp(scope, receive, send)
+                    return
+            await self.asgi_app(scope, receive, send)
+            return
+
+        if settings.oauth_enabled:
+            session = scope.get("session") or {}
+            if not session.get("user"):
+                is_api_or_dash = (
+                    method != "GET"
+                    or path in {"/state", "/events", "/sounds"}
+                    or path.startswith(("/sounds/", "/_dash-"))
+                )
+                if is_api_or_dash:
+                    resp = JSONResponse(
+                        {"detail": "Authentication required"}, status_code=401
+                    )
+                else:
+                    resp = RedirectResponse(url="/auth/login", status_code=302)
+                await resp(scope, receive, send)
+                return
+
+        await self.asgi_app(scope, receive, send)
+
+
+# AuthASGIMiddleware runs inside SessionMiddleware so scope["session"] is populated.
+app.add_middleware(AuthASGIMiddleware)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=settings.session_secret_key,
+    same_site="lax",
+    https_only=bool(
+        settings.oauth_redirect_uri
+        and settings.oauth_redirect_uri.startswith("https://")
+    ),
+)
 
 
 @app.get("/healthz")
@@ -92,6 +166,7 @@ def health() -> dict[str, Any]:
     snap = hub.snapshot()
     return {
         "status": "ok",
+        "oauth_enabled": settings.oauth_enabled,
         "signal_url": settings.signal_url,
         "signal_points": len(snap["signal_history"]),
         "trigger_events": len(snap["trigger_history"]),

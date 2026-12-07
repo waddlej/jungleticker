@@ -273,11 +273,15 @@ async def _poll_loop(
     stop_event: asyncio.Event,
     wake_event: asyncio.Event,
 ) -> None:
+    last_version = -1
     auto_fetched_dates: set[str] = set()
 
     while not stop_event.is_set():
         wake_event.clear()
         version = state.mode_version
+        if version != last_version:
+            auto_fetched_dates.clear()
+            last_version = version
         mode = state.mode
         target_date = state.active_historical_date
 
@@ -292,7 +296,6 @@ async def _poll_loop(
                 else []
             )
             if not records and target_date and target_date not in auto_fetched_dates:
-                auto_fetched_dates.add(target_date)
                 logger.info(
                     "Date %s not found in PostgreSQL; downloading once for replay...",
                     target_date,
@@ -303,6 +306,8 @@ async def _poll_loop(
                         target_date,
                         interval=settings.historical_interval,
                     )
+                    if records:
+                        auto_fetched_dates.add(target_date)
                 except Exception:
                     logger.exception(
                         "Failed to auto-download %s for replay", target_date

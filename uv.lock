@@ -1631,6 +1631,7 @@ dependencies = [
     { name = "dash" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "itsdangerous" },
     { name = "uvicorn" },
 ]
 
@@ -1640,6 +1641,7 @@ requires-dist = [
     { name = "dash", specifier = ">=2.18.0" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.28.0" },
+    { name = "itsdangerous", specifier = ">=2.2.0" },
     { name = "uvicorn", specifier = ">=0.34.0" },
 ]
 

@@ -11,7 +11,7 @@
 - Triggers
   - [ ] Define triggers for short term sounds like individual stock or sector changes (trigger microservice)
   - [x] Define sentiment range for looping background (`market-signal`)
-- [ ] Access Controls
+- [x] Access Controls (Google OAuth2 in `sound-player`)
 - Statistics
   - [ ] Define statistics to collect
   - [ ] Create endpoint to display statistics (sentiment history & trigger log are live in `sound-player`)
@@ -162,6 +162,15 @@ docker compose up --build
    kubectl get svc sound-player -w
    ```
 
+4. Pause, restore, or tear down the GKE cluster to control costs:
+
+   ```fish
+   ./scripts/gke-cluster.fish pause     # Scale nodes to 0 (keeps cluster & Postgres PVC)
+   ./scripts/gke-cluster.fish resume    # Restore nodes & wait for all services
+   ./scripts/gke-cluster.fish delete    # Delete cluster completely ($0 compute & LB)
+   ./scripts/gke-cluster.fish create    # Recreate cluster & apply k8s/overlays/gke
+   ```
+
 ## Usage
 
 ### Port-forwarding (Minikube only)
@@ -215,6 +224,25 @@ kubectl logs -f deployment/news-ingester
 kubectl logs -f deployment/market-indices
 kubectl logs -f deployment/market-signal
 ```
+
+### Access Controls (Google OAuth2 on `sound-player`)
+
+OAuth2 is optional and stays **disabled** when `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are empty (so local Minikube/Compose works immediately). To enable Google OAuth2:
+
+1. Create an **OAuth 2.0 Client ID** (Web application) in Google Cloud Console (`APIs & Services -> Credentials`) and add your authorized redirect URI:
+   - Local: `http://localhost:8004/auth/callback`
+   - GKE: `http://<SOUND_PLAYER_EXTERNAL_IP>/auth/callback`
+2. Set the credentials on `sound-player` (via K8s Secret or `kubectl set env`):
+
+```fish
+kubectl set env deployment/sound-player \
+  GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com" \
+  GOOGLE_CLIENT_SECRET="your-client-secret" \
+  SESSION_SECRET_KEY=(openssl rand -hex 32) \
+  ALLOWED_EMAILS="you@gmail.com"
+```
+
+When enabled, `/`, `/state`, `/events`, and `/sounds/*` require a verified Google login (`/healthz` stays public; `POST /triggers` accepts internal requests or `X-API-Key` if `TRIGGER_API_KEY` is set).
 
 ### Switching Modes (Live vs. Replay)
 

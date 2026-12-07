@@ -38,8 +38,11 @@
 - Added runtime `POST /mode` switching (`live` and `replay` only; removed `historical` mode) with `scripts/set-mode.fish` and `scripts/gke-set-mode.fish`.
 - Switched `market-sentiment` GPU `Dockerfile` to `pytorch/pytorch:2.15.0-cuda13.2-cudnn9-runtime` (`--system-site-packages` venv); added CPU-only `Dockerfile.cpu` and stripped GPU from `k8s/overlays/gke/` for GCP Free Trial.
 - Added `scripts/gke_env.fish.example` (gitignored `scripts/gke_env.fish`) for GCP variables.
+- Added `scripts/gke-cluster.fish` for GKE cluster pause/restore/delete/create.
+- Added optional Google OAuth2 authentication (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAILS`, `TRIGGER_API_KEY`) to `sound-player` using `SessionMiddleware` + ASGI `AuthASGIMiddleware`.
 
 ## References
+- Sentiment model: https://huggingface.co/peyterho/finbert-sentiment-regression
 - Crossfade / Web Audio API: https://webaudioapi.com/
 - Loop audio sources:
   - https://ocularsounds.com/products/rainforest

@@ -83,6 +83,12 @@ services:
       SIGNAL_URL: http://market-signal:8003/signal
       POLL_INTERVAL_SECONDS: "5"
       SOUNDS_DIR: /app/assets/sounds
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      OAUTH_REDIRECT_URI: "${OAUTH_REDIRECT_URI:-}"
+      SESSION_SECRET_KEY: "${SESSION_SECRET_KEY:-}"
+      ALLOWED_EMAILS: "${ALLOWED_EMAILS:-}"
+      TRIGGER_API_KEY: "${TRIGGER_API_KEY:-}"
     volumes:
       - ./services/sound-player/assets/sounds:/app/assets/sounds
     depends_on:

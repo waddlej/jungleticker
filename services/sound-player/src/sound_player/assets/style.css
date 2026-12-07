@@ -90,6 +90,20 @@ body {
   color: #6ee7b7;
 }
 
+.logout-link {
+  color: #94a3b8;
+  font-size: 0.84rem;
+  text-decoration: none;
+  padding: 6px 10px;
+  border: 1px solid #334155;
+  border-radius: 6px;
+}
+
+.logout-link:hover {
+  color: #f8fafc;
+  border-color: #64748b;
+}
+
 .summary-grid {
   display: grid;
   grid-template-columns: 1fr 2fr;

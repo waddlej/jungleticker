@@ -27,6 +27,18 @@ spec:
               value: "5"
             - name: SOUNDS_DIR
               value: /app/assets/sounds
+            - name: GOOGLE_CLIENT_ID
+              value: ""
+            - name: GOOGLE_CLIENT_SECRET
+              value: ""
+            - name: OAUTH_REDIRECT_URI
+              value: ""
+            - name: SESSION_SECRET_KEY
+              value: ""
+            - name: ALLOWED_EMAILS
+              value: ""
+            - name: TRIGGER_API_KEY
+              value: ""
           resources:
             requests:
               cpu: "50m"

@@ -1,5 +1,18 @@
 import os
+import secrets
 from dataclasses import dataclass, field
+
+
+def _clean_optional(raw: str | None) -> str | None:
+    if not raw or not raw.strip():
+        return None
+    return raw.strip()
+
+
+def _parse_emails(raw: str | None) -> set[str]:
+    if not raw:
+        return set()
+    return {email.strip().lower() for email in raw.split(",") if email.strip()}
 
 
 @dataclass(frozen=True)
@@ -27,6 +40,30 @@ class Settings:
     sounds_dir: str = field(
         default_factory=lambda: os.getenv("SOUNDS_DIR", "/app/assets/sounds")
     )
+    google_client_id: str | None = field(
+        default_factory=lambda: _clean_optional(os.getenv("GOOGLE_CLIENT_ID"))
+    )
+    google_client_secret: str | None = field(
+        default_factory=lambda: _clean_optional(os.getenv("GOOGLE_CLIENT_SECRET"))
+    )
+    oauth_redirect_uri: str | None = field(
+        default_factory=lambda: _clean_optional(os.getenv("OAUTH_REDIRECT_URI"))
+    )
+    session_secret_key: str = field(
+        default_factory=lambda: (
+            os.getenv("SESSION_SECRET_KEY") or secrets.token_urlsafe(32)
+        )
+    )
+    allowed_emails: set[str] = field(
+        default_factory=lambda: _parse_emails(os.getenv("ALLOWED_EMAILS"))
+    )
+    trigger_api_key: str | None = field(
+        default_factory=lambda: _clean_optional(os.getenv("TRIGGER_API_KEY"))
+    )
+
+    @property
+    def oauth_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
 
 
 settings = Settings()

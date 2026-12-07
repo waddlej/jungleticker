@@ -4,6 +4,7 @@ from typing import Any
 import plotly.graph_objects as go
 from dash import Dash, Input, Output, dcc, html
 
+from sound_player.config import settings
 from sound_player.hub import EventHub
 from sound_player.mixer import PROFILE_BANDS
 
@@ -204,6 +205,17 @@ def create_dash_app(hub: EventHub) -> Dash:
                                 "Audio Off",
                                 id="audio-status",
                                 className="status-pill",
+                            ),
+                            *(
+                                [
+                                    html.A(
+                                        "Sign Out",
+                                        href="/auth/logout",
+                                        className="logout-link",
+                                    )
+                                ]
+                                if settings.oauth_enabled
+                                else []
                             ),
                         ],
                     ),

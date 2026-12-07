@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections import deque
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -265,11 +266,15 @@ async def _poll_loop(
     stop_event: asyncio.Event,
     wake_event: asyncio.Event,
 ) -> None:
+    last_version = -1
     auto_fetched_dates: set[str] = set()
 
     while not stop_event.is_set():
         wake_event.clear()
         version = state.mode_version
+        if version != last_version:
+            auto_fetched_dates.clear()
+            last_version = version
         mode = state.mode
         target_date = state.active_historical_date
 
@@ -284,7 +289,6 @@ async def _poll_loop(
                 else []
             )
             if not records and target_date and target_date not in auto_fetched_dates:
-                auto_fetched_dates.add(target_date)
                 logger.info(
                     "Date %s not found in PostgreSQL; downloading once for replay...",
                     target_date,
@@ -297,18 +301,29 @@ async def _poll_loop(
                     fetched = await fetch_feed(
                         client, feed_url, settings.max_items_per_feed
                     )
-                    if fetched and settings.database_url:
-                        await asyncio.to_thread(
-                            save_items,
-                            settings.database_url,
-                            target_date,
-                            fetched,
-                        )
-                        records = await asyncio.to_thread(
-                            load_day_batch,
-                            settings.database_url,
-                            target_date,
-                        )
+                    if fetched:
+                        if settings.database_url:
+                            await asyncio.to_thread(
+                                save_items,
+                                settings.database_url,
+                                target_date,
+                                fetched,
+                            )
+                            records = await asyncio.to_thread(
+                                load_day_batch,
+                                settings.database_url,
+                                target_date,
+                            )
+                        if not records:
+                            records = [
+                                {
+                                    "recorded_at": datetime.now(UTC).isoformat(),
+                                    "mode": "historical",
+                                    "historical_date": target_date,
+                                    "items": [asdict(item) for item in fetched],
+                                }
+                            ]
+                        auto_fetched_dates.add(target_date)
                 except Exception:
                     logger.exception(
                         "Failed to auto-download %s for replay", target_date

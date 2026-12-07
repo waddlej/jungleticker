@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from market_indices.fetcher import IndexQuote
 
 logger = logging.getLogger(__name__)
+_schema_ready = False
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS historical_index_bars (
@@ -31,13 +32,23 @@ CREATE INDEX IF NOT EXISTS idx_index_bars_date_ts
 
 
 def init_db(database_url: str) -> bool:
+    global _schema_ready
     try:
         with psycopg.connect(database_url, autocommit=True) as conn:
             conn.execute(SCHEMA_SQL)
+        _schema_ready = True
         return True
     except psycopg.Error as exc:
+        _schema_ready = False
         logger.warning("Could not initialize PostgreSQL schema: %s", exc)
         return False
+
+
+def _ensure_schema(conn: psycopg.Connection) -> None:
+    global _schema_ready
+    if not _schema_ready:
+        conn.execute(SCHEMA_SQL)
+        _schema_ready = True
 
 
 def save_bars(
@@ -64,11 +75,13 @@ def save_bars(
         )
         for bar in bars
     ]
+    global _schema_ready
     try:
         with (
             psycopg.connect(database_url, autocommit=True) as conn,
             conn.cursor() as cur,
         ):
+            _ensure_schema(conn)
             cur.executemany(
                 """
                 INSERT INTO historical_index_bars (
@@ -83,6 +96,7 @@ def save_bars(
             )
         return len(rows)
     except psycopg.Error as exc:
+        _schema_ready = False
         logger.warning("Failed to save index bars to PostgreSQL: %s", exc)
         return 0
 
@@ -125,11 +139,15 @@ def load_day_batches(
     historical_date: str | None = None,
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
+    global _schema_ready
     try:
         with (
-            psycopg.connect(database_url, row_factory=dict_row) as conn,
+            psycopg.connect(
+                database_url, autocommit=True, row_factory=dict_row
+            ) as conn,
             conn.cursor() as cur,
         ):
+            _ensure_schema(conn)
             if historical_date:
                 cur.execute(
                     """
@@ -154,6 +172,7 @@ def load_day_batches(
                 )
             rows = cur.fetchall()
     except psycopg.Error as exc:
+        _schema_ready = False
         logger.warning("Failed to load index bars from PostgreSQL: %s", exc)
         return []
 
@@ -164,11 +183,15 @@ def load_day_batches(
 
 
 def list_archived_dates(database_url: str) -> list[dict[str, Any]]:
+    global _schema_ready
     try:
         with (
-            psycopg.connect(database_url, row_factory=dict_row) as conn,
+            psycopg.connect(
+                database_url, autocommit=True, row_factory=dict_row
+            ) as conn,
             conn.cursor() as cur,
         ):
+            _ensure_schema(conn)
             cur.execute(
                 """
                 SELECT historical_date,
@@ -182,5 +205,6 @@ def list_archived_dates(database_url: str) -> list[dict[str, Any]]:
             )
             return list(cur.fetchall())
     except psycopg.Error as exc:
+        _schema_ready = False
         logger.warning("Failed to list archived index dates from PostgreSQL: %s", exc)
         return []
