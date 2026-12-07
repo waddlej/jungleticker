@@ -10,7 +10,7 @@
   - [x] Find endpoint library to play sounds (`sound-player`: FastAPI + Plotly Dash + Web Audio API)
 - Triggers
   - [ ] Define triggers for short term sounds like individual stock or sector changes (trigger microservice)
-  - [x] Define sentiment range for looping background (`market-signal`)
+  - [x] Define sentiment range for looping background (`sound-player`)
 - [x] Access Controls (Google OAuth2 in `sound-player`)
 - Statistics
   - [ ] Define statistics to collect
@@ -28,7 +28,7 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 | **`market-sentiment`** | `services/market-sentiment/` | `8000` | GPU (local) / CPU (GKE) | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`). |
 | **`news-ingester`**    | `services/news-ingester/`    | `8001` |   CPU   | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                     |
 | **`market-indices`**   | `services/market-indices/`   | `8002` |   CPU   | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
-| **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing into a single normalized market signal (`GET /signal`, `POST /poll`, `GET /healthz`).                                                                                                |
+| **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing and time-scaled staleness weight decay into a single normalized market signal (`GET /signal`, `POST /poll`, `GET /healthz`). |
 | **`sound-player`**     | `services/sound-player/`     | `8004` |   CPU   | FastAPI + Plotly Dash dashboard and Web Audio API mixer that maps `market-signal` with hysteresis to background jungle soundscape profiles, blends loops, plots sentiment history, and logs/plays triggered events (`GET /`, `GET /profiles`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`). |
 | **`time-service`**     | `services/time-service/`     | `8005` |   CPU   | Shared simulation clock and live/replay mode control plane that synchronizes `market-indices`, `news-ingester`, and `market-signal` (`GET /time`, `GET/POST /mode`, `POST /pause`, `POST /resume`, `GET /healthz`). |
 
@@ -66,6 +66,7 @@ docker compose build
 kubectl apply -k k8s/overlays/minikube
 
 # 4. Watch startup (first boot downloads the FinBERT model)
+kubectl rollout status deployment/time-service
 kubectl rollout status deployment/market-sentiment
 kubectl rollout status deployment/news-ingester
 kubectl rollout status deployment/market-indices
@@ -75,13 +76,13 @@ kubectl rollout status deployment/sound-player
 
 #### Rebuilding and restarting services (Minikube)
 
-**Entire batch (all 5 services):**
+**Entire batch (all 6 services):**
 
 ```fish
 minikube docker-env --shell fish | source
 docker compose build
-kubectl rollout restart deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal deployment/sound-player
-for svc in market-sentiment news-ingester market-indices market-signal sound-player
+kubectl rollout restart deployment/time-service deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal deployment/sound-player
+for svc in time-service market-sentiment news-ingester market-indices market-signal sound-player
     kubectl rollout status deployment/$svc
 end
 ```
@@ -115,6 +116,11 @@ kubectl rollout status deployment/market-signal
 docker compose build sound-player
 kubectl rollout restart deployment/sound-player
 kubectl rollout status deployment/sound-player
+
+# time-service
+docker compose build time-service
+kubectl rollout restart deployment/time-service
+kubectl rollout status deployment/time-service
 ```
 
 ### Docker Compose (without Minikube)
@@ -143,8 +149,8 @@ docker compose up --build
    docker build -f services/market-sentiment/Dockerfile.cpu -t $AR_REPO/market-sentiment:latest services/market-sentiment
    docker push $AR_REPO/market-sentiment:latest
 
-   docker compose build news-ingester market-indices market-signal sound-player
-   for svc in news-ingester market-indices market-signal sound-player
+   docker compose build time-service news-ingester market-indices market-signal sound-player
+   for svc in time-service news-ingester market-indices market-signal sound-player
        docker tag $svc:local $AR_REPO/$svc:latest
        docker push $AR_REPO/$svc:latest
    end
@@ -155,7 +161,7 @@ docker compose up --build
    ```fish
    gcloud container clusters get-credentials $GKE_CLUSTER --zone=$ZONE
    kubectl apply -k k8s/overlays/gke
-   for svc in postgres market-sentiment news-ingester market-indices market-signal sound-player
+   for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player
        kubectl rollout status deployment/$svc
    end
 
@@ -179,7 +185,7 @@ docker compose up --build
 If running in Minikube, use the helper script (automatically stops and recreates any existing forwards on those ports):
 
 ```fish
-# Forward all 5 HTTP services (8000-8004)
+# Forward all 6 HTTP services (8000-8005)
 ./scripts/port-forward.fish
 
 # Include PostgreSQL (5432), forward a single service, or stop all
@@ -191,6 +197,9 @@ If running in Minikube, use the helper script (automatically stops and recreates
 ### Checking Live Outputs
 
 ```fish
+# Simulation clock & mode status
+curl http://localhost:8005/time
+
 # Aggregate market signal & background jungle soundscape profiles
 curl http://localhost:8003/signal
 curl http://localhost:8004/profiles
@@ -220,6 +229,7 @@ curl -X POST http://localhost:8004/triggers \
 Watch live logs in Minikube:
 
 ```fish
+kubectl logs -f deployment/time-service
 kubectl logs -f deployment/market-sentiment
 kubectl logs -f deployment/news-ingester
 kubectl logs -f deployment/market-indices
@@ -243,26 +253,32 @@ kubectl set env deployment/sound-player \
   ALLOWED_EMAILS="you@gmail.com"
 ```
 
-When enabled, `/`, `/state`, `/events`, and `/sounds/*` require a verified Google login (`/healthz` stays public; `POST /triggers` accepts internal requests or `X-API-Key` if `TRIGGER_API_KEY` is set).
+When enabled, `/`, `/state`, `/events`, `/profiles`, and `/sounds/*` require a verified Google login (`/healthz` stays public; `POST /triggers` accepts internal requests or `X-API-Key` if `TRIGGER_API_KEY` is set).
 
 ### Switching Modes (Live vs. Replay)
 
-Use `scripts/set-mode.fish` to switch `market-indices` and `news-ingester` between **`live`** and **`replay`** at runtime (no pod restarts, port-forwards stay up):
+Use `scripts/set-mode.fish` to control `time-service` at runtime — `market-indices`, `news-ingester`, and `market-signal` automatically sync to its mode, `simulated_time`, `replay_cycle`, and `time_scale` (no pod restarts, port-forwards stay up):
 
 ```fish
-# Replay a past trading day step-by-step (optional interval in seconds, default 5)
-# Automatically downloads & caches the day in PostgreSQL on first use
-./scripts/set-mode.fish replay 2026-11-23 5   # Sunny Canopy rally day
-./scripts/set-mode.fish replay 2026-11-20 5   # Monsoon Storm selloff day
+# Replay a past trading day in sync (optional interval in seconds per 5m bar, default 15 = 20x)
+# Automatically downloads & caches the day in PostgreSQL on first use, looping at day end
+./scripts/set-mode.fish replay 2026-11-23 15   # Sunny Canopy rally day
+./scripts/set-mode.fish replay 2026-11-20 15   # Monsoon Storm selloff day
+
+# Pause or resume the replay clock
+./scripts/set-mode.fish pause
+./scripts/set-mode.fish resume
 
 # Switch back to live data feeds
 ./scripts/set-mode.fish live
 
-# Check the active mode on both services
+# Check the active clock & mode status
 ./scripts/set-mode.fish status
 
-# On GKE (automatically opens & closes temporary port-forwards):
-./scripts/gke-set-mode.fish replay 2026-11-23 5
+# On GKE (automatically opens & closes a temporary port-forward to time-service):
+./scripts/gke-set-mode.fish replay 2026-11-23 15
+./scripts/gke-set-mode.fish pause
+./scripts/gke-set-mode.fish resume
 ./scripts/gke-set-mode.fish live
 ./scripts/gke-set-mode.fish status
 ```

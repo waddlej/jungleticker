@@ -40,6 +40,11 @@
 - Added `scripts/gke_env.fish.example` (gitignored `scripts/gke_env.fish`) for GCP variables.
 - Added `scripts/gke-cluster.fish` for GKE cluster pause/restore/delete/create.
 - Added optional Google OAuth2 authentication (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAILS`, `TRIGGER_API_KEY`) to `sound-player` using `SessionMiddleware` + ASGI `AuthASGIMiddleware`.
+- Fixed Dash 4 volume slider tooltip dark-theme styling (`.dash-slider-tooltip` + inline tooltip style).
+- Moved soundscape profile selection, `HYSTERESIS`, and `GET /profiles` from `market-signal` into `sound-player` so `market-signal` owns only the numeric signal.
+- Added exponential staleness weight decay (`WEIGHT_DECAY_HALF_LIFE_SECONDS=1800`) to `market-signal`, scaled by replay `time_scale` to match live decay behavior.
+- Added `time-service` (`:8005`, CPU) as the shared simulation clock and single `POST /mode` control plane (`live`, `replay`, `pause`, `resume`), synchronizing `market-indices`, `news-ingester`, and `market-signal` to `simulated_time` and `replay_cycle`.
+- Updated `sound-player` dashboard to show `simulated_time` and speed multiplier in the replay badge, plot replay history on `Simulated Time (UTC)`, and reset chart history on new replay cycles.
 
 ## References
 - Sentiment model: https://huggingface.co/peyterho/finbert-sentiment-regression
