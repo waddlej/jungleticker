@@ -196,6 +196,11 @@ def create_dash_app(hub: EventHub) -> Dash:
                                             tooltip={
                                                 "placement": "bottom",
                                                 "always_visible": False,
+                                                "style": {
+                                                    "backgroundColor": "#0f172a",
+                                                    "color": "#e2e8f0",
+                                                    "border": "1px solid #334155",
+                                                },
                                             },
                                         ),
                                     ),
