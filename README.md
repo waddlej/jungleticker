@@ -20,6 +20,58 @@
 
 Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sentiment-regression) together with live/historical market index movements to generate an aggregate market signal (`-1.0` to `+1.0`) that selects a looping background jungle soundscape.
 
+### Architecture
+
+```mermaid
+flowchart LR
+    User(["Browser Client"])
+    RSS(["RSS Feeds"])
+    Yahoo(["Yahoo Finance API"])
+    Google(["Google OAuth2"])
+
+    PG[("postgres :5432")]
+    TS["time-service :8005"]
+    NI["news-ingester :8001"]
+    MSent["market-sentiment :8000"]
+    MI["market-indices :8002"]
+    MSig["market-signal :8003"]
+    SA["stock-anomalies :8007"]
+    SP["sound-player :8004"]
+    HM["health-monitor :8006"]
+
+    RSS -->|"HTTPS GET RSS/XML"| NI
+    Yahoo -->|"HTTPS GET Chart JSON"| MI
+    Yahoo -->|"HTTPS GET Chart JSON"| SA
+
+    NI <-->|"PostgreSQL SQL"| PG
+    MI <-->|"PostgreSQL SQL"| PG
+    SA <-->|"PostgreSQL SQL"| PG
+
+    NI -->|"HTTP GET /time"| TS
+    MI -->|"HTTP GET /time"| TS
+    MSig -->|"HTTP GET /time"| TS
+    SA -->|"HTTP GET /time"| TS
+
+    NI -->|"HTTP POST /predict-sentiment"| MSent
+    MSig -->|"HTTP GET /last-sentiment"| MSent
+    MSig -->|"HTTP GET /indices"| MI
+    SA -->|"HTTP GET /indices"| MI
+    SP -->|"HTTP GET /signal"| MSig
+    SA -->|"HTTP POST /triggers"| SP
+
+    SP <-->|"HTTPS OAuth2/OIDC"| Google
+    User <-->|"HTTP/HTTPS Dash + Audio + SSE /events"| SP
+    User <-->|"HTTP/HTTPS Dash UI"| HM
+
+    HM -->|"HTTP GET /healthz"| TS
+    HM -->|"HTTP GET /healthz"| NI
+    HM -->|"HTTP GET /healthz"| MSent
+    HM -->|"HTTP GET /healthz"| MI
+    HM -->|"HTTP GET /healthz"| MSig
+    HM -->|"HTTP GET /healthz"| SA
+    HM -->|"HTTP GET /healthz"| SP
+```
+
 ### Services
 
 | Service                | Directory                    |  Port  |         Compute         | Purpose                                                                                                                                                                                                                                                                                                        |
