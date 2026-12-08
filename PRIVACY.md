@@ -9,7 +9,7 @@ JungleTicker does **not** collect, store, sell, or share any personal informatio
 When Google OAuth2 access control is enabled on `sound-player`:
 
 - JungleTicker requests the minimal `openid`, `email`, and `profile` scopes solely to verify your identity when you sign in.
-- Your email address and display name are held only in a signed, `HttpOnly` session cookie in your own browser for the duration of your session (and checked against an optional `ALLOWED_EMAILS` allowlist if configured by the operator).
+- Your email address and display name are held only in a signed, `HttpOnly` session cookie in your own browser for the duration of your session.
 - JungleTicker does **not** store user profiles, credentials, or personal activity in any database.
 
 ## Cookies, Tracking, and Third Parties

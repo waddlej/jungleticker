@@ -78,10 +78,6 @@ async def auth_callback(request: Request):
     if not email or not userinfo.get("email_verified", False):
         raise HTTPException(status_code=403, detail="Verified email required")
 
-    if settings.allowed_emails and email not in settings.allowed_emails:
-        logger.warning("Rejected unauthorized login for %s", email)
-        raise HTTPException(status_code=403, detail=f"Access denied for {email}")
-
     request.session["user"] = {
         "email": email,
         "name": userinfo.get("name") or email,

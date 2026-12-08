@@ -9,12 +9,6 @@ def _clean_optional(raw: str | None) -> str | None:
     return raw.strip()
 
 
-def _parse_emails(raw: str | None) -> set[str]:
-    if not raw:
-        return set()
-    return {email.strip().lower() for email in raw.split(",") if email.strip()}
-
-
 @dataclass(frozen=True)
 class Settings:
     signal_url: str = field(
@@ -56,9 +50,6 @@ class Settings:
         default_factory=lambda: (
             os.getenv("SESSION_SECRET_KEY") or secrets.token_urlsafe(32)
         )
-    )
-    allowed_emails: set[str] = field(
-        default_factory=lambda: _parse_emails(os.getenv("ALLOWED_EMAILS"))
     )
     trigger_api_key: str | None = field(
         default_factory=lambda: _clean_optional(os.getenv("TRIGGER_API_KEY"))

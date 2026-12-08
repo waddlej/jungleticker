@@ -394,11 +394,11 @@ OAuth2 is optional and stays **disabled** when `GOOGLE_CLIENT_ID` / `GOOGLE_CLIE
 
 ```fish
 # Minikube
-./scripts/enable-oauth-minikube.fish path/to/client_secret.json "you@gmail.com"
+./scripts/enable-oauth-minikube.fish path/to/client_secret.json
 ./scripts/enable-oauth-minikube.fish --disable
 
 # GKE (uses $GKE_CLUSTER, $ZONE, and $JUNGLETICKER_DOMAIN from scripts/gke_env.fish)
-./scripts/enable-oauth-gke.fish path/to/client_secret.json "you@gmail.com"
+./scripts/enable-oauth-gke.fish path/to/client_secret.json
 ./scripts/enable-oauth-gke.fish --disable
 ```
 

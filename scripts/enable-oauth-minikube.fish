@@ -3,14 +3,14 @@
 # Google's downloaded client_secret_*.json file.
 #
 # Usage:
-#   ./scripts/enable-oauth-minikube.fish path/to/client_secret.json [allowed_emails]
+#   ./scripts/enable-oauth-minikube.fish path/to/client_secret.json
 #   ./scripts/enable-oauth-minikube.fish --disable
 
 set -l script_dir (dirname (status filename))
 
 if test (count $argv) -lt 1
     echo "Usage:" >&2
-    echo "  ./scripts/enable-oauth-minikube.fish <client_secret.json> [email1,email2]" >&2
+    echo "  ./scripts/enable-oauth-minikube.fish <client_secret.json>" >&2
     echo "  ./scripts/enable-oauth-minikube.fish --disable" >&2
     exit 1
 end
@@ -21,8 +21,7 @@ if test "$argv[1]" = "--disable"
         GOOGLE_CLIENT_ID="" \
         GOOGLE_CLIENT_SECRET="" \
         OAUTH_REDIRECT_URI="" \
-        SESSION_SECRET_KEY="" \
-        ALLOWED_EMAILS=""
+        SESSION_SECRET_KEY=""
     kubectl rollout status deployment/sound-player
     "$script_dir/port-forward.fish" sound-player
     exit 0
@@ -32,11 +31,6 @@ set -l secret_file $argv[1]
 if not test -f "$secret_file"
     echo "Error: file not found: $secret_file" >&2
     exit 1
-end
-
-set -l allowed_emails ""
-if test (count $argv) -ge 2
-    set allowed_emails $argv[2]
 end
 
 set -l creds (python3 -c '
@@ -65,8 +59,7 @@ kubectl set env deployment/sound-player \
     GOOGLE_CLIENT_ID="$client_id" \
     GOOGLE_CLIENT_SECRET="$client_secret" \
     OAUTH_REDIRECT_URI="http://localhost:8004/auth/callback" \
-    SESSION_SECRET_KEY="$session_key" \
-    ALLOWED_EMAILS="$allowed_emails"
+    SESSION_SECRET_KEY="$session_key"
 
 kubectl rollout status deployment/sound-player
 "$script_dir/port-forward.fish" sound-player

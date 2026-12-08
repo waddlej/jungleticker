@@ -41,4 +41,4 @@ FastAPI + Plotly Dash dashboard, Web Audio API equal-power soundscape mixer, and
 - **Python packages** (`pyproject.toml`): `fastapi`, `uvicorn`, `dash`, `a2wsgi`, `httpx`, `authlib`, `itsdangerous`.
 - **Internal services**: `market-signal` (`GET /signal`).
 - **External services (optional)**: Google OAuth2 / OIDC (`accounts.google.com`).
-- **Environment variables**: `SIGNAL_URL`, `POLL_INTERVAL_SECONDS` (`5`), `SOUNDS_DIR`, `HYSTERESIS` (`0.05`), `DEFAULT_TRIGGER_COOLDOWN_SECONDS` (`5.0`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_REDIRECT_URI`, `SESSION_SECRET_KEY`, `ALLOWED_EMAILS`, `TRIGGER_API_KEY`.
+- **Environment variables**: `SIGNAL_URL`, `POLL_INTERVAL_SECONDS` (`5`), `SOUNDS_DIR`, `HYSTERESIS` (`0.05`), `DEFAULT_TRIGGER_COOLDOWN_SECONDS` (`5.0`), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_REDIRECT_URI`, `SESSION_SECRET_KEY`, `TRIGGER_API_KEY`.
