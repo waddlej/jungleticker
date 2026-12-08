@@ -86,25 +86,30 @@ def _build_sentiment_figure(
                 except ValueError:
                     continue
 
-        def _snap_y(ev: dict[str, Any]) -> float:
+        def _snap_xy(ev: dict[str, Any]) -> tuple[str, float]:
+            ev_ts = ev["timestamp"]
             if sig_points:
                 try:
-                    ev_dt = datetime.fromisoformat(ev["timestamp"]).astimezone(UTC)
+                    ev_dt = datetime.fromisoformat(ev_ts).astimezone(UTC)
+                    if ev_dt < sig_points[0][0]:
+                        return sig_points[0][0].isoformat(), sig_points[0][1]
                     nearest = min(
                         sig_points,
                         key=lambda pair: abs((pair[0] - ev_dt).total_seconds()),
                     )
-                    return nearest[1]
+                    return ev_ts, nearest[1]
                 except (KeyError, ValueError):
                     pass
-            return (
+            fallback_y = (
                 float(ev["signal_at_trigger"])
                 if ev.get("signal_at_trigger") is not None
                 else 0.0
             )
+            return ev_ts, fallback_y
 
-        trig_x = [ev["timestamp"] for ev in trigger_history]
-        trig_y = [_snap_y(ev) for ev in trigger_history]
+        snapped = [_snap_xy(ev) for ev in trigger_history]
+        trig_x = [pt[0] for pt in snapped]
+        trig_y = [pt[1] for pt in snapped]
         trig_text = [
             f"{ev['sound_id']}"
             + (f" ({ev['symbol']})" if ev.get("symbol") else "")
