@@ -5,7 +5,7 @@
 - [x] Find source for market news to connect to sentiment model (`news-ingester`).
 - Sounds
   - [x] Download background loop sounds (`services/sound-player/assets/sounds/loops/`)
-  - [ ] Download one-shot trigger sounds (`services/sound-player/assets/sounds/triggers/`)
+  - [x] Download one-shot trigger sounds (`services/sound-player/assets/sounds/triggers/positive/` & `negative/`)
   - [x] Create file store to serve sounds (`sound-player` `/sounds`)
   - [x] Find endpoint library to play sounds (`sound-player`: FastAPI + Plotly Dash + Web Audio API)
 - Triggers
@@ -13,8 +13,8 @@
   - [x] Define sentiment range for looping background (`sound-player`)
 - [x] Access Controls (Google OAuth2 in `sound-player`)
 - Statistics
-  - [ ] Define statistics to collect
-  - [ ] Create endpoint to display statistics (sentiment history & trigger log are live in `sound-player`)
+  - [x] Define statistics to collect (sentiment history, trigger log, stock anomalies, service health latency)
+  - [x] Create endpoint to display statistics (`sound-player` `/`, `/state` and `health-monitor` `/`, `/status`, `/logs`)
 
 ## Design
 
@@ -22,19 +22,68 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 
 ### Services
 
-| Service                | Directory                    |  Port  | Compute | Purpose                                                                                                                                                                                                                                                  |
-| :--------------------- | :--------------------------- | :----: | :-----: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`postgres`**         | *(pre-built image)*          | `5432` |   CPU   | PostgreSQL 18 archive storing live and historical intraday `5m` index bars and headlines so each day is downloaded once and replayed offline (Cloud SQL default version on GKE).                                                                         |
-| **`market-sentiment`** | `services/market-sentiment/` | `8000` | GPU (local) / CPU (GKE) | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`). |
-| **`news-ingester`**    | `services/news-ingester/`    | `8001` |   CPU   | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                     |
-| **`market-indices`**   | `services/market-indices/`   | `8002` |   CPU   | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`). |
-| **`market-signal`**    | `services/market-signal/`    | `8003` |   CPU   | Combines `market-sentiment` and `market-indices` with EMA smoothing and time-scaled staleness weight decay into a single normalized market signal (`GET /signal`, `POST /poll`, `GET /healthz`). |
-| **`sound-player`**     | `services/sound-player/`     | `8004` |   CPU   | FastAPI + Plotly Dash dashboard and Web Audio API mixer that maps `market-signal` with hysteresis to background jungle soundscape profiles, blends loops, plots sentiment history, and logs/plays triggered events (`GET /`, `GET /profiles`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`). |
-| **`time-service`**     | `services/time-service/`     | `8005` |   CPU   | Shared simulation clock and live/replay mode control plane that synchronizes `market-indices`, `news-ingester`, and `market-signal` (`GET /time`, `GET/POST /mode`, `POST /pause`, `POST /resume`, `GET /healthz`). |
-| **`health-monitor`**   | `services/health-monitor/`   | `8006` |   CPU   | FastAPI + Plotly Dash dashboard that polls and logs `/healthz` outputs and response latency across all other services (`GET /`, `GET /status`, `GET /logs`, `POST /poll`, `GET /healthz`). |
-| **`stock-anomalies`**  | `services/stock-anomalies/`  | `8007` |   CPU   | Monitors S&P 500 leaders & sector ETFs for intraday anomalies (flash moves, rolling Z-score, volume spikes, S&P 500 divergence, daily thresholds) and sends positive/negative triggers to `sound-player` (`GET /anomalies`, `GET /watchlist`, `POST /poll`, `GET /healthz`). |
+| Service                | Directory                    |  Port  |         Compute         | Purpose                                                                                                                                                                                                                                                                                                        |
+| :--------------------- | :--------------------------- | :----: | :---------------------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`postgres`**         | _(pre-built image)_          | `5432` |           CPU           | PostgreSQL 18 archive storing live and historical intraday `5m` index bars and headlines so each day is downloaded once and replayed offline (Cloud SQL default version on GKE).                                                                                                                               |
+| **`market-sentiment`** | `services/market-sentiment/` | `8000` | GPU (local) / CPU (GKE) | Runs FinBERT sentiment regression (`POST /predict-sentiment`, `GET /last-sentiment`, `GET /healthz`).                                                                                                                                                                                                          |
+| **`news-ingester`**    | `services/news-ingester/`    | `8001` |           CPU           | Polls financial RSS feeds (Yahoo Finance, CNBC, MarketWatch, or dated Google News RSS), logs fetches, and forwards headlines to `market-sentiment` (`POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                                                                           |
+| **`market-indices`**   | `services/market-indices/`   | `8002` |           CPU           | Collects market indices (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`) and percentage changes, logs fetches, and supports historical/replay modes (`GET /indices`, `GET /indices/{symbol}`, `POST /poll`, `GET /fetch-log`, `POST /replay`, `GET /healthz`).                                                       |
+| **`market-signal`**    | `services/market-signal/`    | `8003` |           CPU           | Combines `market-sentiment` and `market-indices` with EMA smoothing and time-scaled staleness weight decay into a single normalized market signal (`GET /signal`, `POST /poll`, `GET /healthz`).                                                                                                               |
+| **`sound-player`**     | `services/sound-player/`     | `8004` |           CPU           | FastAPI + Plotly Dash dashboard and Web Audio API mixer that maps `market-signal` with hysteresis to background jungle soundscape profiles, blends loops, plots sentiment history, and logs/plays triggered events (`GET /`, `GET /profiles`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`). |
+| **`time-service`**     | `services/time-service/`     | `8005` |           CPU           | Shared simulation clock and live/replay mode control plane that synchronizes `market-indices`, `news-ingester`, and `market-signal` (`GET /time`, `GET/POST /mode`, `POST /pause`, `POST /resume`, `GET /healthz`).                                                                                            |
+| **`health-monitor`**   | `services/health-monitor/`   | `8006` |           CPU           | FastAPI + Plotly Dash dashboard that polls and logs `/healthz` outputs and response latency across all other services (`GET /`, `GET /status`, `GET /logs`, `POST /poll`, `GET /healthz`).                                                                                                                     |
+| **`stock-anomalies`**  | `services/stock-anomalies/`  | `8007` |           CPU           | Monitors S&P 500 leaders & sector ETFs for intraday anomalies (flash moves, rolling Z-score, volume spikes, S&P 500 divergence, daily thresholds) and sends positive/negative triggers to `sound-player` (`GET /anomalies`, `GET /watchlist`, `POST /poll`, `GET /healthz`).                                   |
 
-### Background Soundscape Profiles
+### Service APIs
+
+#### `market-sentiment` (`:8000`)
+
+- `GET /healthz`: Returns service health, device (`cuda`/`cpu`), and model name.
+- `GET /last-sentiment`: Returns the rolling average `sentiment_score` (last 10 headlines) along with the latest scored headline and timestamp.
+- `GET /recent-sentiments`: Lists up to `limit` (default `10`) recently scored headlines and their average score.
+- `POST /predict-sentiment`: Runs FinBERT sentiment regression on `{"text": "..."}` and appends the result to the rolling history.
+
+#### `news-ingester` (`:8001`)
+
+- `GET /healthz`: Returns service health, active mode, sent headline count, and last poll time.
+- `GET /mode`: Returns the current mode (`live` / `replay`), `historical_date`, and `replay_interval_seconds`.
+- `POST /mode`: Switches `news-ingester` between `live` and `replay` modes locally.
+- `POST /poll`: Manually triggers an RSS feed poll (or historical Google News RSS fetch when `?date=YYYY-MM-DD` is provided).
+- `GET /archive/dates`: Lists historical news dates archived in PostgreSQL.
+- `GET /fetch-log`: Returns recent RSS fetch log entries from PostgreSQL.
+- `POST /replay`: Replays archived headlines for a given `?date=YYYY-MM-DD` to `market-sentiment`.
+
+#### `market-indices` (`:8002`)
+
+- `GET /healthz`: Returns service health, active mode, tracked symbols, and last poll time.
+- `GET /mode`: Returns the current mode, `historical_date`, `replay_interval_seconds`, `simulated_time`, and `replay_cycle`.
+- `POST /mode`: Switches `market-indices` between `live` and `replay` modes locally.
+- `GET /indices`: Returns the latest quotes (`^GSPC`, `^DJI`, `^IXIC`, `^RUT`, `^VIX`), `time_scale`, and replay metadata.
+- `GET /indices/{symbol}`: Returns the latest quote for a single index symbol (e.g. `^GSPC`).
+- `POST /poll`: Manually polls live quotes or downloads/caches historical `5m` bars for `?date=YYYY-MM-DD`.
+- `GET /archive/dates`: Lists historical index dates and bar counts archived in PostgreSQL.
+- `GET /fetch-log`: Returns recent index fetch log entries from PostgreSQL.
+- `POST /replay`: Replays archived index ticks for a given `?date=YYYY-MM-DD`.
+
+#### `market-signal` (`:8003`)
+
+- `GET /healthz`: Returns service health, latest `smoothed_signal`, `data_mode`, and `data_date`.
+- `GET /signal`: Returns `raw_signal`, `smoothed_signal`, per-component breakdown (`sentiment`, `equities`, `vix` with staleness decay factors), `simulated_time`, `replay_cycle`, and `time_scale`.
+- `POST /poll`: Immediately polls `market-sentiment`, `market-indices`, and `time-service` and recomputes the signal.
+
+#### `sound-player` (`:8004`)
+
+- `GET /`: Serves the Plotly Dash dashboard and Web Audio API mixer UI.
+- `GET /healthz`: Returns service health, OAuth status, signal/trigger counts, SSE subscriber count, and discovered audio catalog.
+- `GET /state`: Returns the full current snapshot (`current_signal`, `blend_weights`, `signal_history`, `trigger_history`, and `sounds`).
+- `GET /sounds`: Lists available background loops, trigger files, and `positive`/`negative` trigger pools scanned at startup.
+- `GET /profiles`: Lists the 5 soundscape profiles (`sunny_canopy` through `monsoon_storm`) and their signal thresholds.
+- `GET /sounds/{category}/{filename}` & `GET /sounds/triggers/{polarity}/{filename}`: Streams loop or trigger audio files.
+- `POST /triggers`: Accepts a trigger event (`polarity` `"positive"`/`"negative"` or explicit `sound_id`, `symbol`, `reason`, `volume`), enforces per-category/symbol cooldowns, logs it, and broadcasts audio over SSE.
+- `GET /events`: Server-Sent Events (SSE) stream pushing `snapshot`, `signal`, and `trigger` updates to connected browsers.
+- `GET /auth/login`, `GET /auth/callback`, `GET /auth/logout`, `GET /auth/me`: Google OAuth2 (OIDC + PKCE via `Authlib`) login, callback, sign-out, and session inspection endpoints.
+
+##### Background Soundscape Profiles (selected by `sound-player` from `smoothed_signal` with hysteresis):
 
 | Smoothed Signal    | Profile ID        | Mood                                                 |
 | :----------------- | :---------------- | :--------------------------------------------------- |
@@ -43,6 +92,30 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 | `-0.15` to `0.15`  | `ambient_jungle`  | Neutral — steady crickets and rustling leaves        |
 | `-0.50` to `-0.15` | `gathering_storm` | Mild bearish — rising wind and distant thunder       |
 | `-1.00` to `-0.50` | `monsoon_storm`   | Strong bearish — heavy downpour and rolling thunder  |
+
+#### `time-service` (`:8005`)
+
+- `GET /healthz`: Returns service health and current simulation clock snapshot.
+- `GET /time`: Returns `mode`, `historical_date`, `simulated_time`, `day_start`/`day_end` (`09:30`–`16:05` `America/New_York` in UTC), `time_scale`, `replay_cycle`, and `paused` state.
+- `GET /mode`: Alias of `GET /time` returning the current clock mode and settings.
+- `POST /mode`: Sets `live` or `replay` mode (`historical_date`, `replay_interval_seconds`, `step_seconds`, `paused`, `replay_loop`) for all synced services.
+- `POST /pause`: Pauses the replay clock (`time_scale` becomes `0.0`).
+- `POST /resume`: Resumes the replay clock from its paused simulated time.
+
+#### `health-monitor` (`:8006`)
+
+- `GET /` (or `/health/` on GKE): Serves the Plotly Dash service health dashboard, latency chart, and filterable `/healthz` output log.
+- `GET /healthz`: Returns health-monitor status and healthy/total monitored service counts.
+- `GET /status`: Returns the latest `/healthz` check result and latency for each monitored service.
+- `GET /logs`: Returns historical `/healthz` poll logs (filterable by `?service=` and `?limit=`).
+- `POST /poll`: Immediately polls `/healthz` on all monitored services.
+
+#### `stock-anomalies` (`:8007`)
+
+- `GET /healthz`: Returns service health, active mode/date, watchlist size, anomalies recorded, and triggers sent.
+- `GET /anomalies`: Returns recent detected intraday anomalies (`flash_move`, `zscore`, `volume_spike`, `sp500_divergence`, `daily_threshold`).
+- `GET /watchlist`: Returns the monitored S&P 500 leaders & sector ETFs along with their latest `5m` bar data.
+- `POST /poll`: Manually runs a live watchlist poll and evaluates all anomaly detectors.
 
 ## Dependencies
 
@@ -181,7 +254,7 @@ docker compose up --build
    kubectl describe managedcertificate jungleticker-cert
    ```
 
-   *(If Google OAuth2 is enabled, set `OAUTH_REDIRECT_URI=https://$JUNGLETICKER_DOMAIN/auth/callback` on `sound-player` and add that URI in Google Cloud Console.)*
+   _(If Google OAuth2 is enabled, set `OAUTH_REDIRECT_URI=https://$JUNGLETICKER_DOMAIN/auth/callback` on `sound-player` and add that URI in Google Cloud Console.)_
 
 4. Pause, restore, or tear down the GKE cluster to control costs:
 
@@ -262,17 +335,19 @@ kubectl logs -f deployment/market-signal
 
 OAuth2 is optional and stays **disabled** when `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are empty (so local Minikube/Compose works immediately). To enable Google OAuth2:
 
-1. Create an **OAuth 2.0 Client ID** (Web application) in Google Cloud Console (`APIs & Services -> Credentials`) and add your authorized redirect URI:
+1. Create an **OAuth 2.0 Client ID** (Web application) in Google Cloud Console (`APIs & Services -> Credentials`), download its `client_secret_*.json`, and add your authorized redirect URI:
    - Local: `http://localhost:8004/auth/callback`
-   - GKE: `http://<SOUND_PLAYER_EXTERNAL_IP>/auth/callback`
-2. Set the credentials on `sound-player` (via K8s Secret or `kubectl set env`):
+   - GKE: `https://$JUNGLETICKER_DOMAIN/auth/callback`
+2. Enable (or disable) OAuth2 using the helper scripts:
 
 ```fish
-kubectl set env deployment/sound-player \
-  GOOGLE_CLIENT_ID="your-client-id.apps.googleusercontent.com" \
-  GOOGLE_CLIENT_SECRET="your-client-secret" \
-  SESSION_SECRET_KEY=(openssl rand -hex 32) \
-  ALLOWED_EMAILS="you@gmail.com"
+# Minikube
+./scripts/enable-oauth-minikube.fish path/to/client_secret.json "you@gmail.com"
+./scripts/enable-oauth-minikube.fish --disable
+
+# GKE (uses $GKE_CLUSTER, $ZONE, and $JUNGLETICKER_DOMAIN from scripts/gke_env.fish)
+./scripts/enable-oauth-gke.fish path/to/client_secret.json "you@gmail.com"
+./scripts/enable-oauth-gke.fish --disable
 ```
 
 When enabled, `/`, `/state`, `/events`, `/profiles`, and `/sounds/*` require a verified Google login (`/healthz` stays public; `POST /triggers` accepts internal requests or `X-API-Key` if `TRIGGER_API_KEY` is set).

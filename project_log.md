@@ -50,6 +50,12 @@
 - Updated `sound-player` to scan `assets/sounds/triggers/positive/` and `negative/` once at startup and randomly select a matching trigger sound when `POST /triggers` specifies `polarity`.
 - Added `stock-anomalies` (`:8007`, CPU) monitoring S&P 500 leaders & sector ETFs (flash moves, rolling Z-score, volume spikes, S&P 500 divergence, daily thresholds) synced to `time-service` with PostgreSQL bar archiving and sending positive/negative triggers to `sound-player`.
 
+## 2026-12-07
+- Updated `time-service` to compute regular US market hours (`09:30`–`16:05`) in `America/New_York` (`tzdata` / `ZoneInfo`), eliminating winter EST pre-market replay delays.
+- Fixed `stock-anomalies` mode/date/cycle state resets, opening-bar return calculation (avoiding overnight gap false triggers), `^GSPC` mode/date alignment, and catch-up tick handling.
+- Updated `sound-player` to limit playback to 1 sound per trigger polarity at a time, keep the Trigger Event Log aligned with played audio, align trigger timestamps/markers onto the sentiment curve (clamping pre-start triggers), and migrate Google OAuth2 to `Authlib` (OIDC discovery + PKCE).
+- Added `scripts/enable-oauth-gke.fish` for enabling/disabling Google OAuth2 on GKE using `scripts/gke_env.fish`.
+
 ## References
 - Sentiment model: https://huggingface.co/peyterho/finbert-sentiment-regression
 - Crossfade / Web Audio API: https://webaudioapi.com/
