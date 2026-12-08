@@ -1,10 +1,8 @@
-import hmac
 import logging
-import secrets
 from typing import Any
-from urllib.parse import urlencode
 
 import httpx
+from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -12,11 +10,21 @@ from sound_player.config import settings
 
 logger = logging.getLogger("sound_player.auth")
 
-GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+GOOGLE_METADATA_URL = "https://accounts.google.com/.well-known/openid-configuration"
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+oauth = OAuth()
+oauth.register(
+    name="google",
+    client_id=settings.google_client_id,
+    client_secret=settings.google_client_secret,
+    server_metadata_url=GOOGLE_METADATA_URL,
+    client_kwargs={
+        "scope": "openid email profile",
+        "code_challenge_method": "S256",
+    },
+)
 
 
 def _resolve_redirect_uri(request: Request) -> str:
@@ -26,83 +34,45 @@ def _resolve_redirect_uri(request: Request) -> str:
 
 
 @router.get("/login")
-def auth_login(request: Request):
+async def auth_login(request: Request):
     if not settings.oauth_enabled:
         return RedirectResponse(url="/", status_code=302)
 
-    state_token = secrets.token_urlsafe(24)
-    request.session["oauth_state"] = state_token
-
-    params = {
-        "client_id": settings.google_client_id,
-        "redirect_uri": _resolve_redirect_uri(request),
-        "response_type": "code",
-        "scope": "openid email profile",
-        "state": state_token,
-        "prompt": "select_account",
-    }
-    return RedirectResponse(
-        url=f"{GOOGLE_AUTH_URL}?{urlencode(params)}", status_code=302
+    redirect_uri = _resolve_redirect_uri(request)
+    return await oauth.google.authorize_redirect(
+        request,
+        redirect_uri,
+        prompt="select_account",
     )
 
 
 @router.get("/callback", name="auth_callback")
-async def auth_callback(
-    request: Request,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
-):
+async def auth_callback(request: Request):
     if not settings.oauth_enabled:
         return RedirectResponse(url="/", status_code=302)
 
-    if error:
-        raise HTTPException(status_code=400, detail=f"OAuth2 error: {error}")
-
-    expected_state = request.session.pop("oauth_state", None)
-    if (
-        not code
-        or not state
-        or not expected_state
-        or not hmac.compare_digest(state, expected_state)
-    ):
-        raise HTTPException(status_code=400, detail="Invalid OAuth2 state")
-
     try:
-        async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as client:
-            token_resp = await client.post(
-                GOOGLE_TOKEN_URL,
-                data={
-                    "code": code,
-                    "client_id": settings.google_client_id,
-                    "client_secret": settings.google_client_secret,
-                    "redirect_uri": _resolve_redirect_uri(request),
-                    "grant_type": "authorization_code",
-                },
-            )
-            if token_resp.status_code != 200:
-                logger.warning("Google token exchange failed: %s", token_resp.text)
-                raise HTTPException(
-                    status_code=401, detail="Failed to exchange OAuth2 code"
-                )
-            access_token = token_resp.json().get("access_token")
-            if not access_token:
-                raise HTTPException(status_code=401, detail="Missing access_token")
-
-            user_resp = await client.get(
-                GOOGLE_USERINFO_URL,
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-            if user_resp.status_code != 200:
-                raise HTTPException(
-                    status_code=401, detail="Failed to fetch user profile"
-                )
-            userinfo = user_resp.json()
+        token = await oauth.google.authorize_access_token(request)
+    except OAuthError as exc:
+        logger.warning("Google OAuth2 callback error: %s", exc.description or exc.error)
+        raise HTTPException(
+            status_code=400, detail=f"OAuth2 error: {exc.error}"
+        ) from exc
     except httpx.HTTPError as exc:
         logger.warning("Google OAuth2 request failed: %s", exc)
         raise HTTPException(
             status_code=502, detail="Failed to reach Google OAuth2 service"
         ) from exc
+
+    userinfo: dict[str, Any] | None = token.get("userinfo")
+    if not userinfo:
+        try:
+            userinfo = await oauth.google.userinfo(token=token)
+        except (OAuthError, httpx.HTTPError) as exc:
+            logger.warning("Failed to fetch Google userinfo: %s", exc)
+            raise HTTPException(
+                status_code=401, detail="Failed to fetch user profile"
+            ) from exc
 
     email = (userinfo.get("email") or "").strip().lower()
     if not email or not userinfo.get("email_verified", False):
