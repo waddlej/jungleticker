@@ -213,10 +213,13 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
             await poll_once(client)
         except Exception:
             logger.exception("Unexpected error during market signal poll cycle")
+        wait_seconds = (
+            min(2.0, float(settings.poll_interval_seconds))
+            if state.data_mode == "replay"
+            else float(settings.poll_interval_seconds)
+        )
         try:
-            await asyncio.wait_for(
-                stop_event.wait(), timeout=settings.poll_interval_seconds
-            )
+            await asyncio.wait_for(stop_event.wait(), timeout=wait_seconds)
         except TimeoutError:
             continue
 

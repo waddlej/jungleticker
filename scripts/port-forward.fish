@@ -1,7 +1,7 @@
 #!/usr/bin/env fish
 # Start (or restart) kubectl port-forwards for JungleTicker Minikube services.
 # Usage:
-#   ./scripts/port-forward.fish                  # Forward all HTTP services (8000-8006)
+#   ./scripts/port-forward.fish                  # Forward all HTTP services (8000-8007)
 #   ./scripts/port-forward.fish --all            # Forward HTTP services + postgres (5432)
 #   ./scripts/port-forward.fish sound-player     # Forward specific service(s)
 #   ./scripts/port-forward.fish --stop           # Stop all port-forwards
@@ -13,7 +13,8 @@ set -l HTTP_SERVICES \
     "market-signal:8003:80" \
     "sound-player:8004:80" \
     "time-service:8005:80" \
-    "health-monitor:8006:80"
+    "health-monitor:8006:80" \
+    "stock-anomalies:8007:80"
 
 set -l ALL_SERVICES $HTTP_SERVICES "postgres:5432:5432"
 
@@ -53,7 +54,7 @@ for arg in $argv
             set include_all true
         case --help -h
             echo "Usage: ./scripts/port-forward.fish [--all | --stop | <service>...]"
-            echo "Services: market-sentiment, news-ingester, market-indices, market-signal, sound-player, time-service, health-monitor, postgres"
+            echo "Services: market-sentiment, news-ingester, market-indices, market-signal, sound-player, time-service, health-monitor, stock-anomalies, postgres"
             exit 0
         case '*'
             set -a requested $arg

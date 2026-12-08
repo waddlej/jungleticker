@@ -123,13 +123,33 @@ services:
         news-ingester=http://news-ingester:8001/healthz,
         market-indices=http://market-indices:8002/healthz,
         market-signal=http://market-signal:8003/healthz,
-        sound-player=http://sound-player:8004/healthz
+        sound-player=http://sound-player:8004/healthz,
+        stock-anomalies=http://stock-anomalies:8007/healthz
     depends_on:
       - time-service
       - market-sentiment
       - news-ingester
       - market-indices
       - market-signal
+      - sound-player
+      - stock-anomalies
+
+  stock-anomalies:
+    image: stock-anomalies:local
+    build:
+      context: ./services/stock-anomalies
+    ports:
+      - "8007:8007"
+    environment:
+      TIME_SERVICE_URL: http://time-service:8005/time
+      INDICES_URL: http://market-indices:8002/indices
+      TRIGGER_URL: http://sound-player:8004/triggers
+      DATABASE_URL: postgresql://jungleticker:jungleticker@postgres:5432/jungleticker
+      POLL_INTERVAL_SECONDS: "60"
+    depends_on:
+      - postgres
+      - time-service
+      - market-indices
       - sound-player
 
 volumes:

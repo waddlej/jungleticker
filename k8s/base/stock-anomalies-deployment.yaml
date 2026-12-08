@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stock-anomalies
+  labels:
+    app: stock-anomalies
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stock-anomalies
+  template:
+    metadata:
+      labels:
+        app: stock-anomalies
+    spec:
+      containers:
+        - name: stock-anomalies
+          image: stock-anomalies:latest
+          ports:
+            - name: http
+              containerPort: 8007
+          env:
+            - name: TIME_SERVICE_URL
+              value: http://time-service/time
+            - name: INDICES_URL
+              value: http://market-indices/indices
+            - name: TRIGGER_URL
+              value: http://sound-player/triggers
+            - name: DATABASE_URL
+              value: postgresql://jungleticker:jungleticker@postgres:5432/jungleticker
+            - name: POLL_INTERVAL_SECONDS
+              value: "60"
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "96Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5

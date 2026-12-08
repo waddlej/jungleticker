@@ -15,6 +15,7 @@
   let latestWeights = { ambient_jungle: 1.0 };
   const loopNodes = {};
   const triggerBuffers = {};
+  const activeTriggerCategories = new Set();
 
   function setMasterVolume(val) {
     const parsed = Number(val);
@@ -57,7 +58,7 @@
   }
 
   async function loadAudioBuffer(url) {
-    const resp = await fetch(url);
+    const resp = await fetch(encodeURI(url));
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.arrayBuffer();
     return await audioCtx.decodeAudioData(data);
@@ -87,6 +88,16 @@
     }
   }
 
+  function getTriggerCategory(event) {
+    if (event.polarity === "positive" || event.polarity === "negative") {
+      return event.polarity;
+    }
+    const soundId = String(event.sound_id || "");
+    if (soundId.startsWith("positive/")) return "positive";
+    if (soundId.startsWith("negative/")) return "negative";
+    return soundId || "trigger";
+  }
+
   async function playTriggerSound(event) {
     if (!audioCtx || !isPlaying) return;
     const soundId = event.sound_id;
@@ -98,9 +109,19 @@
       return;
     }
 
+    const category = getTriggerCategory(event);
+    if (activeTriggerCategories.has(category)) {
+      return;
+    }
+    activeTriggerCategories.add(category);
+
     try {
       if (!triggerBuffers[soundId]) {
         triggerBuffers[soundId] = await loadAudioBuffer(url);
+      }
+      if (!audioCtx || !isPlaying) {
+        activeTriggerCategories.delete(category);
+        return;
       }
       const source = audioCtx.createBufferSource();
       source.buffer = triggerBuffers[soundId];
@@ -108,8 +129,12 @@
       gain.gain.value = volume;
       source.connect(gain);
       gain.connect(masterGain);
+      source.onended = () => {
+        activeTriggerCategories.delete(category);
+      };
       source.start();
     } catch (err) {
+      activeTriggerCategories.delete(category);
       console.warn(`Failed to play trigger ${soundId} from ${url}:`, err);
     }
   }
@@ -138,6 +163,7 @@
 
   async function stopAudio() {
     isPlaying = false;
+    activeTriggerCategories.clear();
     for (const id of Object.keys(loopNodes)) {
       try {
         loopNodes[id].source.stop();

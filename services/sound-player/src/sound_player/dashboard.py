@@ -70,11 +70,41 @@ def _build_sentiment_figure(
         )
 
     if trigger_history:
+        sig_points: list[tuple[datetime, float]] = []
+        for pt in signal_history:
+            raw_x = (
+                (pt.get("simulated_time") or pt["timestamp"])
+                if is_replay
+                else pt["timestamp"]
+            )
+            val = pt.get("smoothed_signal")
+            if raw_x and val is not None:
+                try:
+                    sig_points.append(
+                        (datetime.fromisoformat(raw_x).astimezone(UTC), float(val))
+                    )
+                except ValueError:
+                    continue
+
+        def _snap_y(ev: dict[str, Any]) -> float:
+            if sig_points:
+                try:
+                    ev_dt = datetime.fromisoformat(ev["timestamp"]).astimezone(UTC)
+                    nearest = min(
+                        sig_points,
+                        key=lambda pair: abs((pair[0] - ev_dt).total_seconds()),
+                    )
+                    return nearest[1]
+                except (KeyError, ValueError):
+                    pass
+            return (
+                float(ev["signal_at_trigger"])
+                if ev.get("signal_at_trigger") is not None
+                else 0.0
+            )
+
         trig_x = [ev["timestamp"] for ev in trigger_history]
-        trig_y = [
-            ev["signal_at_trigger"] if ev.get("signal_at_trigger") is not None else 0.0
-            for ev in trigger_history
-        ]
+        trig_y = [_snap_y(ev) for ev in trigger_history]
         trig_text = [
             f"{ev['sound_id']}"
             + (f" ({ev['symbol']})" if ev.get("symbol") else "")

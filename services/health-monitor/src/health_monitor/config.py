@@ -8,6 +8,7 @@ DEFAULT_HEALTH_TARGETS: list[tuple[str, str]] = [
     ("market-indices", "http://market-indices/healthz"),
     ("market-signal", "http://market-signal/healthz"),
     ("sound-player", "http://sound-player/healthz"),
+    ("stock-anomalies", "http://stock-anomalies/healthz"),
 ]
 
 

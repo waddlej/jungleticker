@@ -45,7 +45,10 @@
 - Added exponential staleness weight decay (`WEIGHT_DECAY_HALF_LIFE_SECONDS=1800`) to `market-signal`, scaled by replay `time_scale` to match live decay behavior.
 - Added `time-service` (`:8005`, CPU) as the shared simulation clock and single `POST /mode` control plane (`live`, `replay`, `pause`, `resume`), synchronizing `market-indices`, `news-ingester`, and `market-signal` to `simulated_time` and `replay_cycle`.
 - Updated `sound-player` dashboard to show `simulated_time` and speed multiplier in the replay badge, plot replay history on `Simulated Time (UTC)`, and reset chart history on new replay cycles.
-- Added `health-monitor` (`:8006`, CPU) using FastAPI + Plotly Dash (`a2wsgi`) to poll, chart latency, and log `/healthz` outputs across all other services (`GET /`, `GET /status`, `GET /logs`, `POST /poll`, `GET /healthz`).
+- Added `health-monitor` (`:8006`, CPU) using FastAPI + Plotly Dash (`a2wsgi`) to poll, chart latency (with downtime gap highlighting), and log `/healthz` outputs across all other services (`GET /`, `GET /status`, `GET /logs`, `POST /poll`, `GET /healthz`).
+- Configured GKE native HTTPS (`Ingress` + `ManagedCertificate` + `BackendConfig` + `FrontendConfig`) via `$JUNGLETICKER_DOMAIN` in `scripts/gke_env.fish`, exposing only `sound-player` (`/`) and `health-monitor` (`/health/`).
+- Updated `sound-player` to scan `assets/sounds/triggers/positive/` and `negative/` once at startup and randomly select a matching trigger sound when `POST /triggers` specifies `polarity`.
+- Added `stock-anomalies` (`:8007`, CPU) monitoring S&P 500 leaders & sector ETFs (flash moves, rolling Z-score, volume spikes, S&P 500 divergence, daily thresholds) synced to `time-service` with PostgreSQL bar archiving and sending positive/negative triggers to `sound-player`.
 
 ## References
 - Sentiment model: https://huggingface.co/peyterho/finbert-sentiment-regression

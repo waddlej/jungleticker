@@ -1,4 +1,5 @@
 import asyncio
+import random
 import threading
 import time
 from collections import deque
@@ -30,23 +31,60 @@ class EventHub:
         self._last_session_key: tuple[Any, Any, Any] | None = None
         self._blend_weights: dict[str, float] = compute_blend_weights(None)
         self._last_trigger_monotonic: dict[str, float] = {}
+        self._last_category_play_monotonic: dict[str, float] = {}
         self._default_cooldown = default_cooldown_seconds
         self._sounds_dir = Path(sounds_dir)
         self._hysteresis = hysteresis
         self._subscribers: set[asyncio.Queue[tuple[str, dict[str, Any]]]] = set()
+        self._sounds: dict[str, Any] = {"loops": {}, "triggers": {}}
+        self._polarity_triggers: dict[str, list[str]] = {
+            "positive": [],
+            "negative": [],
+        }
+        self._scan_sounds()
 
-    def list_sounds(self) -> dict[str, dict[str, str]]:
-        result: dict[str, dict[str, str]] = {"loops": {}, "triggers": {}}
-        for category in ("loops", "triggers"):
-            folder = self._sounds_dir / category
-            if not folder.is_dir():
-                continue
-            for file_path in sorted(folder.iterdir()):
+    def _scan_sounds(self) -> None:
+        result: dict[str, Any] = {"loops": {}, "triggers": {}}
+        pools: dict[str, list[str]] = {"positive": [], "negative": []}
+
+        loops_dir = self._sounds_dir / "loops"
+        if loops_dir.is_dir():
+            for file_path in sorted(loops_dir.iterdir()):
                 if file_path.is_file() and file_path.suffix.lower() in AUDIO_EXTENSIONS:
-                    result[category][file_path.stem] = (
-                        f"/sounds/{category}/{file_path.name}"
+                    result["loops"][file_path.stem] = f"/sounds/loops/{file_path.name}"
+
+        triggers_dir = self._sounds_dir / "triggers"
+        if triggers_dir.is_dir():
+            for file_path in sorted(triggers_dir.iterdir()):
+                if file_path.is_file() and file_path.suffix.lower() in AUDIO_EXTENSIONS:
+                    result["triggers"][file_path.stem] = (
+                        f"/sounds/triggers/{file_path.name}"
                     )
-        return result
+            for polarity in ("positive", "negative"):
+                sub_dir = triggers_dir / polarity
+                if not sub_dir.is_dir():
+                    continue
+                for file_path in sorted(sub_dir.iterdir()):
+                    if (
+                        file_path.is_file()
+                        and file_path.suffix.lower() in AUDIO_EXTENSIONS
+                    ):
+                        key = f"{polarity}/{file_path.stem}"
+                        result["triggers"][key] = (
+                            f"/sounds/triggers/{polarity}/{file_path.name}"
+                        )
+                        pools[polarity].append(key)
+
+        result["trigger_pools"] = pools
+        self._sounds = result
+        self._polarity_triggers = pools
+
+    def list_sounds(self) -> dict[str, Any]:
+        return {
+            "loops": dict(self._sounds["loops"]),
+            "triggers": dict(self._sounds["triggers"]),
+            "trigger_pools": {k: list(v) for k, v in self._polarity_triggers.items()},
+        }
 
     def record_signal(self, payload: dict[str, Any]) -> dict[str, Any]:
         smoothed = payload.get("smoothed_signal")
@@ -67,6 +105,9 @@ class EventHub:
                 and data_mode is not None
             ):
                 self._signal_history.clear()
+                self._trigger_history.clear()
+                self._last_trigger_monotonic.clear()
+                self._last_category_play_monotonic.clear()
                 self._current_profile = None
             if data_mode is not None:
                 self._last_session_key = session_key
@@ -104,8 +145,9 @@ class EventHub:
 
     def record_trigger(
         self,
-        sound_id: str,
         reason: str,
+        sound_id: str | None = None,
+        polarity: str | None = None,
         symbol: str | None = None,
         volume: float = 1.0,
         cooldown_seconds: float | None = None,
@@ -119,8 +161,22 @@ class EventHub:
         )
         event_ts = timestamp or datetime.now(UTC).isoformat()
 
+        category = (
+            polarity
+            if polarity in self._polarity_triggers
+            else (
+                "positive"
+                if (sound_id or "").startswith("positive/")
+                else "negative"
+                if (sound_id or "").startswith("negative/")
+                else (sound_id or "trigger")
+            )
+        )
+
+        cooldown_key = f"{symbol}:{category}" if symbol else category
+
         with self._lock:
-            last_mono = self._last_trigger_monotonic.get(sound_id)
+            last_mono = self._last_trigger_monotonic.get(cooldown_key)
             if (
                 last_mono is not None
                 and effective_cooldown > 0
@@ -129,11 +185,36 @@ class EventHub:
                 remaining = round(effective_cooldown - (now_mono - last_mono), 2)
                 return False, {
                     "suppressed": True,
-                    "sound_id": sound_id,
+                    "sound_id": sound_id or category,
+                    "polarity": polarity,
+                    "symbol": symbol,
                     "cooldown_remaining_seconds": remaining,
                 }
 
-            self._last_trigger_monotonic[sound_id] = now_mono
+            self._last_trigger_monotonic[cooldown_key] = now_mono
+
+            last_cat_mono = self._last_category_play_monotonic.get(category)
+            category_busy = (
+                last_cat_mono is not None
+                and effective_cooldown > 0
+                and (now_mono - last_cat_mono) < effective_cooldown
+            )
+
+            if category_busy:
+                resolved_sound_id = f"{category} (already playing)"
+                should_play = False
+            else:
+                self._last_category_play_monotonic[category] = now_mono
+                resolved_sound_id = sound_id
+                if not resolved_sound_id and polarity in self._polarity_triggers:
+                    pool = self._polarity_triggers[polarity]
+                    resolved_sound_id = (
+                        random.choice(pool) if pool else f"{polarity}_trigger"
+                    )
+                if not resolved_sound_id:
+                    resolved_sound_id = "trigger"
+                should_play = True
+
             current_score = (
                 self._current_signal.get("smoothed_signal")
                 if self._current_signal
@@ -141,11 +222,13 @@ class EventHub:
             )
             event = {
                 "timestamp": event_ts,
-                "sound_id": sound_id,
+                "sound_id": resolved_sound_id,
+                "polarity": polarity,
                 "symbol": symbol,
                 "reason": reason,
                 "volume": max(0.0, min(1.0, float(volume))),
                 "signal_at_trigger": current_score,
+                "play_audio": should_play,
             }
             self._trigger_history.appendleft(event)
 

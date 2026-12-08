@@ -3,6 +3,7 @@ import threading
 import time
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -27,15 +28,19 @@ def _parse_hhmm(value: str) -> tuple[int, int]:
 
 
 def _day_bounds(
-    target_date: str, start_hhmm: str, end_hhmm: str
+    target_date: str,
+    start_hhmm: str,
+    end_hhmm: str,
+    tz_name: str = "UTC",
 ) -> tuple[datetime, datetime]:
     day = date.fromisoformat(target_date)
     sh, sm = _parse_hhmm(start_hhmm)
     eh, em = _parse_hhmm(end_hhmm)
-    start_dt = datetime(day.year, day.month, day.day, sh, sm, tzinfo=UTC)
-    end_dt = datetime(day.year, day.month, day.day, eh, em, tzinfo=UTC)
+    tz = UTC if tz_name.upper() == "UTC" else ZoneInfo(tz_name)
+    start_dt = datetime(day.year, day.month, day.day, sh, sm, tzinfo=tz).astimezone(UTC)
+    end_dt = datetime(day.year, day.month, day.day, eh, em, tzinfo=tz).astimezone(UTC)
     if end_dt <= start_dt:
-        raise ValueError("day_end_utc must be after day_start_utc")
+        raise ValueError("day_end must be after day_start")
     return start_dt, end_dt
 
 
@@ -62,8 +67,13 @@ class SimulationClock:
         self.historical_date: str | None = settings.historical_date or (
             datetime.now(UTC).date().isoformat() if self.mode == "replay" else None
         )
-        self.day_start_utc: str = settings.day_start_utc
-        self.day_end_utc: str = settings.day_end_utc
+        self.day_start_tz: str = (
+            "UTC"
+            if (settings.day_start_utc or settings.day_end_utc)
+            else settings.market_timezone
+        )
+        self.day_start_hhmm: str = settings.day_start_utc or settings.day_start_local
+        self.day_end_hhmm: str = settings.day_end_utc or settings.day_end_local
         self.step_seconds: float = settings.step_seconds
         self.replay_interval_seconds: float = settings.replay_interval_seconds
         self.replay_loop: bool = settings.replay_loop
@@ -73,7 +83,10 @@ class SimulationClock:
         self._anchor_sim: datetime | None = None
         if self.mode == "replay" and self.historical_date:
             start_dt, _ = _day_bounds(
-                self.historical_date, self.day_start_utc, self.day_end_utc
+                self.historical_date,
+                self.day_start_hhmm,
+                self.day_end_hhmm,
+                self.day_start_tz,
             )
             self._anchor_sim = start_dt
 
@@ -87,7 +100,10 @@ class SimulationClock:
             return datetime.now(UTC)
 
         start_dt, end_dt = _day_bounds(
-            self.historical_date, self.day_start_utc, self.day_end_utc
+            self.historical_date,
+            self.day_start_hhmm,
+            self.day_end_hhmm,
+            self.day_start_tz,
         )
         if self._anchor_sim is None:
             self._anchor_sim = start_dt
@@ -124,7 +140,10 @@ class SimulationClock:
             day_end: str | None = None
             if self.mode == "replay" and self.historical_date:
                 s_dt, e_dt = _day_bounds(
-                    self.historical_date, self.day_start_utc, self.day_end_utc
+                    self.historical_date,
+                    self.day_start_hhmm,
+                    self.day_end_hhmm,
+                    self.day_start_tz,
                 )
                 day_start = s_dt.isoformat()
                 day_end = e_dt.isoformat()
@@ -151,8 +170,18 @@ class SimulationClock:
     ) -> dict[str, Any]:
         mono = time.monotonic() if now_mono is None else now_mono
         with self._lock:
-            new_start_hhmm = payload.day_start_utc or self.day_start_utc
-            new_end_hhmm = payload.day_end_utc or self.day_end_utc
+            if payload.day_start_utc or payload.day_end_utc:
+                new_tz = "UTC"
+                new_start_hhmm = payload.day_start_utc or (
+                    self.day_start_hhmm if self.day_start_tz == "UTC" else "13:30"
+                )
+                new_end_hhmm = payload.day_end_utc or (
+                    self.day_end_hhmm if self.day_start_tz == "UTC" else "21:05"
+                )
+            else:
+                new_tz = settings.market_timezone
+                new_start_hhmm = settings.day_start_local
+                new_end_hhmm = settings.day_end_local
 
             if payload.mode == "replay":
                 target_date = (
@@ -160,7 +189,9 @@ class SimulationClock:
                     or self.historical_date
                     or datetime.now(UTC).date().isoformat()
                 )
-                start_dt, _ = _day_bounds(target_date, new_start_hhmm, new_end_hhmm)
+                start_dt, _ = _day_bounds(
+                    target_date, new_start_hhmm, new_end_hhmm, new_tz
+                )
             else:
                 target_date = None
                 start_dt = None
@@ -170,16 +201,18 @@ class SimulationClock:
                 self.mode == "replay"
                 and payload.mode == "replay"
                 and target_date == self.historical_date
-                and new_start_hhmm == self.day_start_utc
-                and new_end_hhmm == self.day_end_utc
+                and new_start_hhmm == self.day_start_hhmm
+                and new_end_hhmm == self.day_end_hhmm
+                and new_tz == self.day_start_tz
             )
             if same_replay_day:
                 self._advance_unlocked(mono)
 
             self.mode = payload.mode
             self.historical_date = target_date
-            self.day_start_utc = new_start_hhmm
-            self.day_end_utc = new_end_hhmm
+            self.day_start_tz = new_tz
+            self.day_start_hhmm = new_start_hhmm
+            self.day_end_hhmm = new_end_hhmm
             if payload.replay_interval_seconds is not None:
                 self.replay_interval_seconds = payload.replay_interval_seconds
             if payload.step_seconds is not None:

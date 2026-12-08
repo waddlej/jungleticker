@@ -45,7 +45,7 @@ switch $cmd
             --zone=$ZONE \
             --quiet
         gcloud container clusters get-credentials $GKE_CLUSTER --zone=$ZONE
-        for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor
+        for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor stock-anomalies
             kubectl rollout status deployment/$svc
         end
         kubectl get ingress jungleticker-ingress
@@ -67,7 +67,7 @@ switch $cmd
         else
             kubectl apply -k "$repo_root/k8s/overlays/gke"
         end
-        for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor
+        for svc in postgres time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor stock-anomalies
             kubectl rollout status deployment/$svc
         end
         kubectl get ingress jungleticker-ingress

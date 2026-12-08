@@ -21,10 +21,12 @@ spec:
             - name: http
               containerPort: 8005
           env:
-            - name: DAY_START_UTC
-              value: "08:00"
-            - name: DAY_END_UTC
-              value: "21:15"
+            - name: MARKET_TIMEZONE
+              value: "America/New_York"
+            - name: DAY_START_LOCAL
+              value: "09:30"
+            - name: DAY_END_LOCAL
+              value: "16:05"
             - name: STEP_SECONDS
               value: "300"
             - name: REPLAY_INTERVAL_SECONDS

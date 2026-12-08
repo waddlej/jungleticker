@@ -1,0 +1,18 @@
+[project]
+name = "stock-anomalies"
+version = "0.1.0"
+description = "S&P 500 stock anomaly detector that sends positive/negative triggers to sound-player"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "httpx>=0.28.0",
+    "psycopg[binary]>=3.2.0",
+    "uvicorn>=0.34.0",
+]
+
+[project.scripts]
+stock-anomalies = "stock_anomalies:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"

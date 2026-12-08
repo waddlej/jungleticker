@@ -28,6 +28,9 @@ images:
   - name: health-monitor
     newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/health-monitor
     newTag: latest
+  - name: stock-anomalies
+    newName: us-central1-docker.pkg.dev/jungleticker/jungleticker/stock-anomalies
+    newTag: latest
 
 patches:
   - path: patch.yaml

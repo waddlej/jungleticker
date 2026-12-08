@@ -9,7 +9,7 @@
   - [x] Create file store to serve sounds (`sound-player` `/sounds`)
   - [x] Find endpoint library to play sounds (`sound-player`: FastAPI + Plotly Dash + Web Audio API)
 - Triggers
-  - [ ] Define triggers for short term sounds like individual stock or sector changes (trigger microservice)
+  - [x] Define triggers for short term sounds like individual stock or sector changes (`stock-anomalies` microservice)
   - [x] Define sentiment range for looping background (`sound-player`)
 - [x] Access Controls (Google OAuth2 in `sound-player`)
 - Statistics
@@ -32,6 +32,7 @@ Using [FinBERT Sentiment Regression](https://huggingface.co/peyterho/finbert-sen
 | **`sound-player`**     | `services/sound-player/`     | `8004` |   CPU   | FastAPI + Plotly Dash dashboard and Web Audio API mixer that maps `market-signal` with hysteresis to background jungle soundscape profiles, blends loops, plots sentiment history, and logs/plays triggered events (`GET /`, `GET /profiles`, `POST /triggers`, `GET /events`, `GET /sounds`, `GET /healthz`). |
 | **`time-service`**     | `services/time-service/`     | `8005` |   CPU   | Shared simulation clock and live/replay mode control plane that synchronizes `market-indices`, `news-ingester`, and `market-signal` (`GET /time`, `GET/POST /mode`, `POST /pause`, `POST /resume`, `GET /healthz`). |
 | **`health-monitor`**   | `services/health-monitor/`   | `8006` |   CPU   | FastAPI + Plotly Dash dashboard that polls and logs `/healthz` outputs and response latency across all other services (`GET /`, `GET /status`, `GET /logs`, `POST /poll`, `GET /healthz`). |
+| **`stock-anomalies`**  | `services/stock-anomalies/`  | `8007` |   CPU   | Monitors S&P 500 leaders & sector ETFs for intraday anomalies (flash moves, rolling Z-score, volume spikes, S&P 500 divergence, daily thresholds) and sends positive/negative triggers to `sound-player` (`GET /anomalies`, `GET /watchlist`, `POST /poll`, `GET /healthz`). |
 
 ### Background Soundscape Profiles
 
@@ -74,17 +75,18 @@ kubectl rollout status deployment/market-indices
 kubectl rollout status deployment/market-signal
 kubectl rollout status deployment/sound-player
 kubectl rollout status deployment/health-monitor
+kubectl rollout status deployment/stock-anomalies
 ```
 
 #### Rebuilding and restarting services (Minikube)
 
-**Entire batch (all 7 services):**
+**Entire batch (all 8 services):**
 
 ```fish
 minikube docker-env --shell fish | source
 docker compose build
-kubectl rollout restart deployment/time-service deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal deployment/sound-player deployment/health-monitor
-for svc in time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor
+kubectl rollout restart deployment/time-service deployment/market-sentiment deployment/news-ingester deployment/market-indices deployment/market-signal deployment/sound-player deployment/health-monitor deployment/stock-anomalies
+for svc in time-service market-sentiment news-ingester market-indices market-signal sound-player health-monitor stock-anomalies
     kubectl rollout status deployment/$svc
 end
 ```
@@ -197,7 +199,7 @@ docker compose up --build
 If running in Minikube, use the helper script (automatically stops and recreates any existing forwards on those ports):
 
 ```fish
-# Forward all 7 HTTP services (8000-8006)
+# Forward all 8 HTTP services (8000-8007)
 ./scripts/port-forward.fish
 
 # Include PostgreSQL (5432), forward a single service, or stop all
@@ -237,10 +239,13 @@ http://localhost:8006
 curl http://localhost:8006/status
 curl http://localhost:8006/logs
 
-# Send a test trigger sound event to sound-player
+# Send a test trigger sound event to sound-player (random from positive/ or negative/ pool, or explicit sound_id)
 curl -X POST http://localhost:8004/triggers \
   -H "Content-Type: application/json" \
-  -d '{"sound_id": "thunderclap", "symbol": "NVDA", "reason": "NVDA dropped 4.5% in 5m", "volume": 0.9}'
+  -d '{"polarity": "negative", "symbol": "NVDA", "reason": "NVDA dropped 4.5% in 5m", "volume": 0.9}'
+
+# Inspect detected S&P 500 stock anomalies
+curl http://localhost:8007/anomalies
 ```
 
 Watch live logs in Minikube:

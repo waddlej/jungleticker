@@ -26,6 +26,9 @@ images:
   - name: health-monitor
     newName: health-monitor
     newTag: local
+  - name: stock-anomalies
+    newName: stock-anomalies
+    newTag: local
 
 patches:
   - path: patch.yaml

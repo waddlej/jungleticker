@@ -123,3 +123,21 @@ metadata:
   name: health-monitor
 spec:
   type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stock-anomalies
+spec:
+  template:
+    spec:
+      containers:
+        - name: stock-anomalies
+          imagePullPolicy: Never
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: stock-anomalies
+spec:
+  type: NodePort

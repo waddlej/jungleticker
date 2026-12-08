@@ -22,10 +22,21 @@ class Settings:
     replay_mode: bool = field(
         default_factory=lambda: _parse_bool(os.getenv("REPLAY_MODE"), False)
     )
-    day_start_utc: str = field(
-        default_factory=lambda: os.getenv("DAY_START_UTC", "08:00")
+    market_timezone: str = field(
+        default_factory=lambda: os.getenv("MARKET_TIMEZONE", "America/New_York")
     )
-    day_end_utc: str = field(default_factory=lambda: os.getenv("DAY_END_UTC", "21:15"))
+    day_start_local: str = field(
+        default_factory=lambda: os.getenv("DAY_START_LOCAL", "09:30")
+    )
+    day_end_local: str = field(
+        default_factory=lambda: os.getenv("DAY_END_LOCAL", "16:05")
+    )
+    day_start_utc: str | None = field(
+        default_factory=lambda: _clean_optional(os.getenv("DAY_START_UTC"))
+    )
+    day_end_utc: str | None = field(
+        default_factory=lambda: _clean_optional(os.getenv("DAY_END_UTC"))
+    )
     step_seconds: float = field(
         default_factory=lambda: float(os.getenv("STEP_SECONDS", "300.0"))
     )

@@ -19,3 +19,5 @@ resources:
   - time-service-service.yaml
   - health-monitor-deployment.yaml
   - health-monitor-service.yaml
+  - stock-anomalies-deployment.yaml
+  - stock-anomalies-service.yaml

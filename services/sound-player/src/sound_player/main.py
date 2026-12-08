@@ -4,7 +4,7 @@ import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from a2wsgi import WSGIMiddleware
@@ -40,7 +40,8 @@ hub = EventHub(
 
 
 class TriggerPayload(BaseModel):
-    sound_id: str = Field(..., min_length=1, max_length=64)
+    sound_id: str | None = Field(default=None, min_length=1, max_length=128)
+    polarity: Literal["positive", "negative"] | None = None
     reason: str = Field(..., min_length=1, max_length=500)
     symbol: str | None = Field(default=None, max_length=32)
     volume: float = Field(default=0.9, ge=0.0, le=1.0)
@@ -68,10 +69,14 @@ async def _poll_loop(client: httpx.AsyncClient, stop_event: asyncio.Event) -> No
             await poll_signal_once(client)
         except Exception:
             logger.exception("Unexpected error during signal poll cycle")
+        current = hub.snapshot().get("current_signal") or {}
+        wait_seconds = (
+            min(2.0, float(settings.poll_interval_seconds))
+            if current.get("data_mode") == "replay"
+            else float(settings.poll_interval_seconds)
+        )
         try:
-            await asyncio.wait_for(
-                stop_event.wait(), timeout=settings.poll_interval_seconds
-            )
+            await asyncio.wait_for(stop_event.wait(), timeout=wait_seconds)
         except TimeoutError:
             continue
 
@@ -183,13 +188,28 @@ def get_state() -> dict[str, Any]:
 
 
 @app.get("/sounds")
-def list_sounds() -> dict[str, dict[str, str]]:
+def list_sounds() -> dict[str, Any]:
     return hub.list_sounds()
 
 
 @app.get("/profiles")
 def get_profiles() -> dict[str, Any]:
     return {"profiles": profiles_as_dicts()}
+
+
+@app.get("/sounds/triggers/{polarity}/{filename}")
+def get_polarity_trigger_file(polarity: str, filename: str) -> FileResponse:
+    if polarity not in {"positive", "negative"}:
+        raise HTTPException(status_code=404, detail="Invalid trigger polarity")
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    base_dir = (Path(settings.sounds_dir) / "triggers" / polarity).resolve()
+    target = (base_dir / filename).resolve()
+    if not str(target).startswith(str(base_dir)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Sound file not found")
+
+    return FileResponse(target)
 
 
 @app.get("/sounds/{category}/{filename}")
@@ -209,8 +229,14 @@ def get_sound_file(category: str, filename: str) -> FileResponse:
 
 @app.post("/triggers")
 def post_trigger(payload: TriggerPayload) -> dict[str, Any]:
+    if not payload.sound_id and not payload.polarity:
+        raise HTTPException(
+            status_code=400,
+            detail="Either sound_id or polarity ('positive' | 'negative') is required",
+        )
     accepted, result = hub.record_trigger(
         sound_id=payload.sound_id,
+        polarity=payload.polarity,
         reason=payload.reason,
         symbol=payload.symbol,
         volume=payload.volume,
@@ -218,11 +244,14 @@ def post_trigger(payload: TriggerPayload) -> dict[str, Any]:
         timestamp=payload.timestamp,
     )
     if accepted:
-        hub.broadcast("trigger", result)
+        if result.get("play_audio", True):
+            hub.broadcast("trigger", result)
         logger.info(
-            "Trigger fired | sound=%s | symbol=%s | reason=%s",
+            "Trigger fired | sound=%s | polarity=%s | symbol=%s | play=%s | reason=%s",
             result["sound_id"],
+            result["polarity"] or "-",
             result["symbol"] or "-",
+            result.get("play_audio", True),
             result["reason"],
         )
     return {"accepted": accepted, "event": result}
